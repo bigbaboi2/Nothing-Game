@@ -1,0 +1,21 @@
+{
+  "name": "papertrails",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Papertrails - a paper traveller walks across an endless pop-up book (Three.js walking toy)",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "verify:visual": "node tools/verify-paper.mjs"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.65.1",
+    "vite": "^8.3.8"
+  }
+}

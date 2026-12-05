@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.cache/
+playwright-report/
+.DS_Store
+Thumbs.db
+*.tmp
