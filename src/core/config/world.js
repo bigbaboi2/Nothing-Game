@@ -135,6 +135,14 @@ export const world = {
       path: { color: '#c2b187', edge: '#5d5b3e', amount: 0.75, edgeAmount: 0.3 }, // pine-needle track: the one warm line in the teal wood
     },
   },
+  watercolor: {
+    enabled: true,
+    keepModels: ['bridge'],
+    hideAnimals: true,
+    hideBees: true,
+    hideScraps: true,
+    birdsOnlyLife: true,
+  },
 };
 
 export const book = {

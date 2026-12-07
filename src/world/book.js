@@ -372,9 +372,9 @@ export function createBook({ scene, assets, wfc, materials, quality }) {
   atlas.texture.wrapS = atlas.texture.wrapT = THREE.ClampToEdgeWrapping;
   atlas.texture.anisotropy = 8;
   let baked = false;
+  let baking = false;
 
-  function bake(renderer) {
-    baked = true;
+  function createBaker(renderer) {
     const ms = new THREE.WebGLRenderTarget(bakeSize, bakeSize, { samples: 4, depthBuffer: true });
     ms.texture.colorSpace = THREE.SRGBColorSpace;
     ms.texture.minFilter = ms.texture.magFilter = THREE.LinearFilter;
@@ -412,57 +412,71 @@ export function createBook({ scene, assets, wfc, materials, quality }) {
     renderer.xr.enabled = false;
     renderer.toneMapping = THREE.NoToneMapping;
     renderer.setClearColor(cream, 0);
-    try {
-      for (let i = 0; i < modelIds.length; i++) {
-        let tile = null;
-        const hinges = [];
-        const thinOff = [];
-        try {
-          tile = assets.getTilePrototype(modelIds[i]).clone(true);
-          tile.position.set(0, 0, 0);
-          tile.rotation.set(0, 0, 0);
-          const fold = createFoldInstance(tile, { tileId: modelIds[i] });
-          fold.snap(0);
-          tile.traverse((o) => { if (o.userData && o.userData.hinge) hinges.push(o); });
-          // shortfall pass: soft filler cards that never stand (cards.js isThinned, same rule as world.js) are left out of every twin
-          for (const c of tile.children) if (isThinned(modelIds[i], String(c.name || '').replace(/^.*__/, ''))) thinOff.push(c);
-        } catch (err) {
-          console.warn('[book] could not bake tile', modelIds[i], err);
-        }
-        if (tile) bakeScene.add(tile);
-        for (let pass = 0; pass < 2; pass++) {
-          for (const h of hinges) h.visible = pass === 1;
-          for (const c of thinOff) c.visible = false;
-          const wkd = pass === 0 ? waterKind(modelIds[i]) : null;
-          if (wkd && wkd.kind) copyMat.uniforms.uWk.value.set(wkd.kind === 6 ? 2 : 1, 0.5 + (wkd.disc ? wkd.disc[0] : 0) / TILE_SIZE, 0.5 - (wkd.disc ? wkd.disc[1] : 0) / TILE_SIZE, wkd.disc ? wkd.disc[2] / TILE_SIZE : 0);
-          else copyMat.uniforms.uWk.value.set(0, 0.5, 0.5, 0);
-          renderer.setRenderTarget(ms);
-          renderer.render(bakeScene, cam);
-          renderer.setRenderTarget(atlas, i * 2 + pass);
-          renderer.render(copyScene, copyCam);
-        }
-        // variant twins (see VAR_N): pass 0 = without the heartland-only stand-ups, pass 1 (meadow) = without the hay rick
-        if (tile && i < VAR_N) {
-          const base = (o) => String(o.name || '').replace(/^.*__/, '').replace(/_x[bf]$/, '');
-          copyMat.uniforms.uWk.value.set(0, 0.5, 0.5, 0);
-          for (let pass = 0; pass < 3; pass++) {
-            if (pass === 1 && !(modelIds[i] === 'meadow' || modelIds[i] === 'meadow_flowers')) continue;
-            if (pass === 2 && i >= FEN_N) continue; // round 3: the desert twin (no fences either)
-            const rx = pass === 0 ? DRY_RX : pass === 1 ? /^(haystack|beehive)/ : FENCE_RX;
-            const off = [];
-            for (const h of hinges) h.visible = true;
-            for (const c of thinOff) c.visible = false;
-            tile.traverse((o) => { if (o.visible && rx.test(base(o))) { o.visible = false; off.push(o); } });
-            renderer.setRenderTarget(ms);
-            renderer.render(bakeScene, cam);
-            renderer.setRenderTarget(atlas, modelIds.length * 2 + (pass === 0 ? i : pass === 2 ? VAR_N + 2 + i : VAR_N + (modelIds[i] === 'meadow' ? 0 : 1)));
-            renderer.render(copyScene, copyCam);
-            for (const o of off) o.visible = true;
+    const wcCfg = CONFIG.world.watercolor;
+    const wcKeep = wcCfg && wcCfg.enabled ? new Set(wcCfg.keepModels || []) : null;
+    const TERRAIN_PIECE_RX = /^(ridge_|dune_|drift_|ramp_|side_)/;
+
+    function bakeIndex(i) {
+      let tile = null;
+      const hinges = [];
+      const terrainOnlyOff = [];
+      const thinOff = [];
+      const keepTwin = !wcKeep || wcKeep.has(modelIds[i]);
+      try {
+        tile = assets.getTilePrototype(modelIds[i]).clone(true);
+        tile.position.set(0, 0, 0);
+        tile.rotation.set(0, 0, 0);
+        const fold = createFoldInstance(tile, { tileId: modelIds[i] });
+        fold.snap(0);
+        tile.traverse((o) => { if (o.userData && o.userData.hinge) hinges.push(o); });
+        if (wcKeep && keepTwin) {
+          for (const h of hinges) {
+            const nm = String(h.name || '').replace(/^.*__/, '');
+            if (!TERRAIN_PIECE_RX.test(nm)) terrainOnlyOff.push(h);
           }
         }
-        if (tile) bakeScene.remove(tile);
+        // shortfall pass: soft filler cards that never stand (cards.js isThinned, same rule as world.js) are left out of every twin
+        for (const c of tile.children) if (isThinned(modelIds[i], String(c.name || '').replace(/^.*__/, ''))) thinOff.push(c);
+      } catch (err) {
+        console.warn('[book] could not bake tile', modelIds[i], err);
       }
-    } finally {
+      if (tile) bakeScene.add(tile);
+      for (let pass = 0; pass < 2; pass++) {
+        for (const h of hinges) h.visible = pass === 1 && keepTwin;
+        for (const h of terrainOnlyOff) h.visible = false;
+        for (const c of thinOff) c.visible = false;
+        const wkd = pass === 0 ? waterKind(modelIds[i]) : null;
+        if (wkd && wkd.kind) copyMat.uniforms.uWk.value.set(wkd.kind === 6 ? 2 : 1, 0.5 + (wkd.disc ? wkd.disc[0] : 0) / TILE_SIZE, 0.5 - (wkd.disc ? wkd.disc[1] : 0) / TILE_SIZE, wkd.disc ? wkd.disc[2] / TILE_SIZE : 0);
+        else copyMat.uniforms.uWk.value.set(0, 0.5, 0.5, 0);
+        renderer.setRenderTarget(ms);
+        renderer.render(bakeScene, cam);
+        renderer.setRenderTarget(atlas, i * 2 + pass);
+        renderer.render(copyScene, copyCam);
+      }
+      // variant twins (see VAR_N): pass 0 = without the heartland-only stand-ups, pass 1 (meadow) = without the hay rick
+      if (tile && i < VAR_N) {
+        const base = (o) => String(o.name || '').replace(/^.*__/, '').replace(/_x[bf]$/, '');
+        copyMat.uniforms.uWk.value.set(0, 0.5, 0.5, 0);
+        for (let pass = 0; pass < 3; pass++) {
+          if (pass === 1 && !(modelIds[i] === 'meadow' || modelIds[i] === 'meadow_flowers')) continue;
+          if (pass === 2 && i >= FEN_N) continue; // round 3: the desert twin (no fences either)
+          const rx = pass === 0 ? DRY_RX : pass === 1 ? /^(haystack|beehive)/ : FENCE_RX;
+          const off = [];
+          for (const h of hinges) h.visible = keepTwin;
+          for (const h of terrainOnlyOff) h.visible = false;
+          for (const c of thinOff) c.visible = false;
+          tile.traverse((o) => { if (o.visible && rx.test(base(o))) { o.visible = false; off.push(o); } });
+          renderer.setRenderTarget(ms);
+          renderer.render(bakeScene, cam);
+          renderer.setRenderTarget(atlas, modelIds.length * 2 + (pass === 0 ? i : pass === 2 ? VAR_N + 2 + i : VAR_N + (modelIds[i] === 'meadow' ? 0 : 1)));
+          renderer.render(copyScene, copyCam);
+          for (const o of off) o.visible = true;
+        }
+      }
+      if (tile) bakeScene.remove(tile);
+    }
+
+    function finish() {
       renderer.setRenderTarget(prevRT, prevFace, prevMip);
       renderer.autoClear = prevAutoClear;
       renderer.shadowMap.autoUpdate = prevShadow;
@@ -472,6 +486,42 @@ export function createBook({ scene, assets, wfc, materials, quality }) {
       ms.dispose();
       copyMat.dispose();
       quad.geometry.dispose();
+    }
+
+    return { count: modelIds.length, bakeIndex, finish };
+  }
+
+  function bake(renderer) {
+    if (baked || baking) return;
+    baked = true;
+    const baker = createBaker(renderer);
+    try {
+      for (let i = 0; i < baker.count; i++) baker.bakeIndex(i);
+    } finally {
+      baker.finish();
+    }
+  }
+
+  async function bakeAsync(renderer, onProgress = null, batchSize = 5) {
+    if (baked) {
+      if (onProgress) onProgress(1);
+      return;
+    }
+    if (baking) return;
+    baking = true;
+    const baker = createBaker(renderer);
+    try {
+      for (let i = 0; i < baker.count; i++) {
+        baker.bakeIndex(i);
+        if ((i + 1) % batchSize === 0 || i + 1 === baker.count) {
+          if (onProgress) onProgress((i + 1) / baker.count);
+          await new Promise((r) => requestAnimationFrame(r));
+        }
+      }
+      baked = true;
+    } finally {
+      baking = false;
+      baker.finish();
     }
   }
 
@@ -826,11 +876,13 @@ vec3 pageColor() {
     diffuseColor.rgb *= mix(vec3(0.46, 0.33, 0.23), vec3(1.0), smoothstep(0.02, 0.42, sl));
   }`);
   }, 'book-block-v2');
+  const wcHidden = !!(CONFIG.world.watercolor && CONFIG.world.watercolor.enabled);
   const block = new THREE.Mesh(blockGeo, blockMat);
   block.name = 'page-block';
   block.position.y = -0.002;
-  block.castShadow = true;
-  block.receiveShadow = true;
+  block.castShadow = !wcHidden;
+  block.receiveShadow = !wcHidden;
+  block.visible = !wcHidden;
   block.frustumCulled = false;
   group.add(block);
 
@@ -841,8 +893,9 @@ vec3 pageColor() {
   const cover = new THREE.Mesh(new THREE.BoxGeometry(cw * 2, B.coverThickness, cd * 2), coverMat);
   cover.name = 'cover';
   cover.position.y = -0.002 - T - B.coverThickness / 2;
-  cover.castShadow = true;
-  cover.receiveShadow = true;
+  cover.castShadow = !wcHidden;
+  cover.receiveShadow = !wcHidden;
+  cover.visible = !wcHidden;
   cover.frustumCulled = false;
   group.add(cover);
 
@@ -874,7 +927,8 @@ vec3 pageColor() {
   tableMat.customProgramCacheKey = () => 'book-table-v1';
   const table = new THREE.Mesh(new THREE.PlaneGeometry(TABLE, TABLE).rotateX(-Math.PI / 2), tableMat);
   table.name = 'table';
-  table.receiveShadow = true;
+  table.receiveShadow = !wcHidden;
+  table.visible = !wcHidden;
   table.frustumCulled = false;
   scene.add(table);
 
@@ -897,6 +951,13 @@ vec3 pageColor() {
     U.uAnchorMod.value.set(ax & MASK, az & MASK);
     U.uWorld0.value.set(fmod(ax * TILE_SIZE, 256), fmod(az * TILE_SIZE, 256));
     U.uTrav.value.x = px - ax * TILE_SIZE; U.uTrav.value.y = pz - az * TILE_SIZE;
+    const activeR = state.activeWorldRadius || (CONFIG.REVEAL_RADIUS * TILE_SIZE);
+    U.uTrav.value.z = Math.max(B.fadeNear, activeR + 1.2);
+    U.uTrav.value.w = Math.max(B.fadeFar, activeR + 6.5);
+    state.book.x = centre.x;
+    state.book.z = centre.z;
+    state.book.hw = HW;
+    state.book.hd = HD;
     gutterWorld = B.gutterX0 + PERIOD * Math.round((centre.x - B.gutterX0) / PERIOD);
     gutterLocal = gutterWorld - centre.x;
     gutterFade = 1;
@@ -997,6 +1058,7 @@ vec3 pageColor() {
     },
     get gutterX() { return gutterWorld; },
     get baked() { return baked; },
+    bakeAsync,
     atlas,
     modelIndex,
     dispose() {

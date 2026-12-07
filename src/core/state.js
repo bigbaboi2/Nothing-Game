@@ -12,6 +12,14 @@ export const state = {
   traveller: { x: 0, y: 0, z: 0, dirX: 0, dirZ: -1, speed: 0 },
   // Audio listener = traveller position on the page + the camera's screen-right direction on XZ.
   listener: { x: 0, z: 0, rightX: 1, rightZ: 0 },
+  firstPerson: false,
+  fpMouseLook: false,
+  nightMix: 0,
+  chunkRadius: 3.5,
+  fpExtraRadius: 2.0,
+  activeWorldRadius: 7.0,
+  book: { x: 0, z: 0, hw: 26, hd: 26 },
+  fog: { start: null, end: null, amount: null, horizonMist: null, edgeCloud: null },
   visuals: { exposure: 1, contrast: 1, saturation: 1, bloom: 1, dof: 1, ao: 1, sharpen: 1, grain: 1, vignette: 1 },
 };
 

@@ -301,6 +301,10 @@ export function createLife({ scene, assets, wfc, daynight, camera, quality = 'hi
   const dC = new Float32Array(NK); const dGx = new Float32Array(NK); const dGz = new Float32Array(NK);
   let forced = -1;
   let enabled = L.enabled !== false;
+  let birdsOnly = !!(CONFIG.world.watercolor && CONFIG.world.watercolor.enabled && CONFIG.world.watercolor.birdsOnlyLife);
+  let weatherMode = birdsOnly ? 'clear' : 'auto';
+  let weatherIntensity = 1.0;
+  let birdsVisible = true;
   let nightAmt = daynight && daynight.night ? 1 : 0;
   let time = 0; let fx = 0; let fz = 0; let camYaw = 0; let camElev = 0.9; let camHX = 0; let camHZ = 0.8; // camHX/Z: ground offset toward the camera per unit of height
   let windX = 0.94; let windZ = 0.34;
@@ -757,7 +761,30 @@ export function createLife({ scene, assets, wfc, daynight, camera, quality = 'hi
     if (s > 0) for (let b = 0; b < NB; b++) w[b] /= s; else w[0] = 1;
   }
 
+  const WEATHER_PRESETS = {
+    clear: { birds: 0.75 },
+    rain: { rain: 0.65, mist: 0.45, clouds: 0.7, birds: 0.4 },
+    storm: { rain: 1.0, mist: 0.85, clouds: 1.0, gusts: 0.5, birds: 0.15 },
+    snow: { snow: 1.0, mist: 0.35, clouds: 0.5, birds: 0.45 },
+    petals: { petals: 1.0, butterflies: 0.6, birds: 1.0 },
+    leaves: { leaves: 1.0, gusts: 0.35, birds: 0.9 },
+    mist: { mist: 1.0, clouds: 0.6, birds: 0.65 },
+    fireflies: { fireflies: 1.0, mist: 0.25, birds: 0.5 },
+  };
+
   function densities() {
+    const preset = weatherMode !== 'auto' ? WEATHER_PRESETS[weatherMode] : null;
+    if (preset) {
+      for (let k = 0; k < NK; k++) {
+        const name = KINDS[k];
+        const base = preset[name] || 0;
+        const mul = name === 'birds' ? (birdsVisible ? 1 : 0) : weatherIntensity;
+        dC[k] = base * mul;
+        dGx[k] = 0;
+        dGz[k] = 0;
+      }
+      return;
+    }
     const ts = 1 / TILE_SIZE;
     if (forced >= 0) {
       for (let b = 0; b < NB; b++) { wC[b] = b === forced ? 1 : 0; wE[b] = wW[b] = wN[b] = wS[b] = wC[b]; }
@@ -780,7 +807,8 @@ export function createLife({ scene, assets, wfc, daynight, camera, quality = 'hi
       }
       const nf = name === 'fireflies' ? nightAmt * (N.fireflies ?? 1) : 1 + ((N[name] ?? 1) - 1) * nightAmt;
       const q = name === 'clouds' || name === 'birds' || name === 'butterflies' ? 1 : qScale;
-      dC[k] = c * nf * q; dGx[k] = gx * nf * q / (2 * GRAD); dGz[k] = gz * nf * q / (2 * GRAD);
+      const mul = name === 'birds' ? (birdsVisible ? 1 : 0) : weatherIntensity;
+      dC[k] = c * nf * q * mul; dGx[k] = gx * nf * q * mul / (2 * GRAD); dGz[k] = gz * nf * q * mul / (2 * GRAD);
     }
     // fewer fireflies in the rain (fixer pass: was none at all, so the pinewood night had no life)
     const dry = 1 - (L.fireflies.rainCut ?? 0.4) * Math.min(1, Math.max(0, dC[K.rain]) * 1.5);
@@ -820,19 +848,42 @@ export function createLife({ scene, assets, wfc, daynight, camera, quality = 'hi
     cFly.set(L.fireflies.color);
     densities();
 
-    fallers(K.leaves, L.leaves, S.leaves, C.leaves);
-    fallers(K.snow, L.snow, S.snow, C.snow);
-    fallers(K.petals, L.petals, S.petals, C.petals);
-    rain();
-    dust();
-    gusts();
-    butterflies();
-    birds();
-    smoke();
-    mist();
-    clouds();
-    fireflies();
-    pools();
+    if (birdsOnly || weatherMode === 'clear') {
+      dC[K.birds] = birdsVisible ? Math.max(dC[K.birds], 0.75) : 0;
+      for (let i = 0; i < NBITS; i++) {
+        if (i < S.birds || i >= S.birds + C.flocks * C.flockSize * 2) hide(M, i);
+      }
+      for (let i = 0; i < NSOFT; i++) {
+        if (i < T.birdShadows || i >= T.birdShadows + C.flocks * C.flockSize) softHide(i);
+      }
+      if (birdsVisible) birds();
+      else {
+        for (let i = S.birds; i < S.birds + C.flocks * C.flockSize * 2; i++) hide(M, i);
+        for (let i = T.birdShadows; i < T.birdShadows + C.flocks * C.flockSize; i++) softHide(i);
+      }
+    } else {
+      fallers(K.leaves, L.leaves, S.leaves, C.leaves);
+      fallers(K.snow, L.snow, S.snow, C.snow);
+      fallers(K.petals, L.petals, S.petals, C.petals);
+      rain();
+      dust();
+      gusts();
+      butterflies();
+      if (birdsVisible) birds();
+      else {
+        for (let i = S.birds; i < S.birds + C.flocks * C.flockSize * 2; i++) hide(M, i);
+        for (let i = T.birdShadows; i < T.birdShadows + C.flocks * C.flockSize; i++) softHide(i);
+      }
+      if (CONFIG.world.watercolor && CONFIG.world.watercolor.enabled) {
+        for (let i = S.smoke; i < S.smoke + NE * C.smokePuffs; i++) hide(M, i);
+      } else {
+        smoke();
+      }
+      mist();
+      clouds();
+      fireflies();
+      pools();
+    }
 
     bits.instanceMatrix.needsUpdate = true;
     rectAttr.needsUpdate = true;
@@ -850,6 +901,22 @@ export function createLife({ scene, assets, wfc, daynight, camera, quality = 'hi
     forceBiome(id) { forced = id == null ? -1 : (BIOME_INDEX[id] ?? -1); return forced >= 0 ? BIOMES[forced] : null; },
     setEnabled(v) { enabled = !!v; group.visible = enabled; },
     get enabled() { return enabled; },
+    setBirdsOnly(v) {
+      birdsOnly = !!v;
+      weatherMode = birdsOnly ? 'clear' : 'auto';
+    },
+    get birdsOnly() { return birdsOnly; },
+    setWeather(mode) {
+      weatherMode = mode && (mode === 'auto' || WEATHER_PRESETS[mode]) ? mode : 'clear';
+      birdsOnly = weatherMode === 'clear';
+    },
+    get weatherMode() { return weatherMode; },
+    setWeatherIntensity(v) {
+      weatherIntensity = Math.max(0, Math.min(2.5, Number.isFinite(Number(v)) ? Number(v) : 1));
+    },
+    get weatherIntensity() { return weatherIntensity; },
+    setBirdsVisible(v) { birdsVisible = !!v; },
+    get birdsVisible() { return birdsVisible; },
     get night() { return nightAmt; },
     /** Current densities per kind at the traveller (after day / night), for debugging. */
     densities() { const o = {}; for (let k = 0; k < NK; k++) o[KINDS[k]] = +dC[k].toFixed(3); return o; },

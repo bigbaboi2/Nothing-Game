@@ -559,6 +559,10 @@ export function createTraveller({ scene, assets, world, materials }) {
       }
       applyPose();
     },
+    setCastShadow(v) {
+      const cast = !!v;
+      group.traverse((o) => { if (o.isMesh) o.castShadow = cast; });
+    },
     dispose() { scene.remove(group); },
   };
   applyPose();

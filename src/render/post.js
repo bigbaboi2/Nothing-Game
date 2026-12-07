@@ -55,13 +55,85 @@ uniform vec4 uGobo2;  // tint, fade start, fade end, fade amount
 uniform vec3 uFocusW;
 uniform vec3 uFadeA;
 uniform vec3 uFadeB;
+uniform vec4 uAtmos; // horizonMist, -, nightMix, enabled
+uniform vec4 uBookRim; // bookCentre.x, bookCentre.z, HW, HD
+uniform vec4 uCloud; // edgeCloudStrength, activeWorldRadius, time, fpFlag
+float wcHash( vec2 p ) {
+  p = fract( p * vec2( 123.34, 456.21 ) );
+  p += dot( p, p + 45.32 );
+  return fract( p.x * p.y );
+}
+float wcNoise( vec2 p ) {
+  vec2 i = floor( p );
+  vec2 f = fract( p );
+  f = f * f * ( 3.0 - 2.0 * f );
+  float a = wcHash( i );
+  float b = wcHash( i + vec2( 1.0, 0.0 ) );
+  float c = wcHash( i + vec2( 0.0, 1.0 ) );
+  float d = wcHash( i + vec2( 1.0, 1.0 ) );
+  return mix( mix( a, b, f.x ), mix( c, d, f.x ), f.y );
+}
+float wcCloudFbm( vec2 p ) {
+  float v = 0.0;
+  v += 0.54 * wcNoise( p );
+  v += 0.30 * wcNoise( p * 2.13 + vec2( 17.3, 9.2 ) );
+  v += 0.16 * wcNoise( p * 4.37 - vec2( 5.1, 13.7 ) );
+  return v;
+}
+float gWorldFog = 0.0;
 vec3 gradeWorld( vec3 col, vec2 uv, float z, float rawDepth ) {
   vec3 pv = vec3( ( uv * 2.0 - 1.0 ) * vec2( uProj.z * uProj.w, uProj.z ) * z, - z );
-  vec2 rel = ( uCamWorld * vec4( pv, 1.0 ) ).xz - uFocusW.xz;
+  vec3 wDir = normalize( mat3( uCamWorld ) * normalize( vec3( ( uv * 2.0 - 1.0 ) * vec2( uProj.z * uProj.w, uProj.z ), -1.0 ) ) );
+  vec3 worldPos = ( uCamWorld * vec4( pv, 1.0 ) ).xyz;
+  vec2 rel = worldPos.xz - uFocusW.xz;
   float t = clamp( dot( rel, uGobo.xy ) * uGobo.z, -1.0, 1.0 );
-  col *= ( 1.0 - uGobo.w * t ) * vec3( 1.0 - uGobo2.x * 0.5 * t, 1.0, 1.0 + uGobo2.x * t );
-  float f = rawDepth >= 0.99999 ? 1.0 : smoothstep( uGobo2.y, uGobo2.z, length( rel ) );
-  return mix( col, mix( uFadeA, uFadeB, smoothstep( -0.5, 0.9, t ) ), f * uGobo2.w );
+  if ( rawDepth < 0.99999 ) {
+    col *= ( 1.0 - uGobo.w * t ) * vec3( 1.0 - uGobo2.x * 0.5 * t, 1.0, 1.0 + uGobo2.x * t );
+  }
+  float tSky = mix( clamp( dot( wDir.xz, uGobo.xy ), -1.0, 1.0 ) * 0.5, 0.0, uCloud.w );
+  vec3 baseMist = mix( uFadeA, uFadeB, smoothstep( -0.9, 0.9, tSky ) );
+  vec3 mistHorizon = baseMist * mix( vec3( 1.12, 1.10, 1.04 ), vec3( 0.76, 0.83, 0.98 ), uAtmos.z );
+  vec3 skyZenith = baseMist * mix( vec3( 0.82, 0.91, 1.07 ), vec3( 0.54, 0.62, 0.84 ), uAtmos.z );
+  vec3 cloudLit = mix( mistHorizon * vec3( 1.14, 1.13, 1.09 ) + vec3( 0.035, 0.032, 0.025 ), mistHorizon * vec3( 0.88, 0.94, 1.12 ), uAtmos.z );
+  vec2 drift = vec2( uCloud.z * 0.06, uCloud.z * 0.035 );
+  vec3 outCol = col;
+  if ( rawDepth >= 0.99999 ) {
+    gWorldFog = 1.0;
+    float skyH = clamp( wDir.y * 2.6, 0.0, 1.0 );
+    vec3 skyCol = mix( mistHorizon, skyZenith, smoothstep( 0.0, 1.0, skyH ) );
+    // Seamless cloud continuation below horizon in zoomed-out views + high wispy horizon haze in FP
+    vec2 rayXZ = uCamWorld[3].xz + wDir.xz * min( 60.0, max( 0.0, -uCamWorld[3].y / min( wDir.y, -0.03 ) ) );
+    float bFbm = wcCloudFbm( rayXZ * 0.14 + drift );
+    float bBil = wcCloudFbm( rayXZ * 0.28 - drift * 1.4 + vec2( 4.2, -7.1 ) );
+    float bPuff = smoothstep( 0.34, 0.78, bFbm * 0.65 + bBil * 0.35 );
+    vec3 groundVoid = mix( mistHorizon, cloudLit, bPuff * clamp( uCloud.x, 0.0, 1.2 ) );
+    float below = smoothstep( 0.06, -0.06, wDir.y ) * step( 0.05, uCloud.x );
+    vec3 targetSky = mix( mix( baseMist, skyCol, max( uAtmos.x * 0.88, uCloud.w * 0.95 ) ), groundVoid, below );
+    outCol = mix( col, targetSky, max( uGobo2.w, below ) );
+  } else {
+    float cFbm = wcCloudFbm( worldPos.xz * 0.14 + drift );
+    float cBillow = wcCloudFbm( worldPos.xz * 0.28 - drift * 1.4 + vec2( 4.2, -7.1 ) );
+    float cPuff = smoothstep( 0.34, 0.78, cFbm * 0.65 + cBillow * 0.35 );
+    float distW = length( rel );
+    float activeClear = uCloud.y;
+    float outerStart = max( uGobo2.y, activeClear + 0.6 );
+    float outerEnd = max( outerStart + 4.5, uGobo2.z );
+    float radialFog = smoothstep( outerStart, outerEnd, distW + ( cFbm - 0.5 ) * 3.2 );
+    float edgeDist = min( uBookRim.z - abs( worldPos.x - uBookRim.x ), uBookRim.w - abs( worldPos.z - uBookRim.y ) );
+    float edgeWarp = ( cFbm - 0.5 ) * 4.4 + ( cBillow - 0.5 ) * 1.8;
+    float rimBand = 12.0;
+    float rimMask = 1.0 - smoothstep( 2.2, rimBand, edgeDist + edgeWarp );
+    float hardEdgeSeal = 1.0 - smoothstep( 1.2, 3.6, edgeDist + edgeWarp * 0.45 );
+    float paperEdgeFog = clamp( max( rimMask * clamp( uCloud.x, 0.0, 1.0 ), hardEdgeSeal * step( 0.05, uCloud.x ) ), 0.0, 1.0 );
+    float f = max( radialFog * uGobo2.w, paperEdgeFog );
+    f = f * f * ( 3.0 - 2.0 * f );
+    gWorldFog = clamp( f, 0.0, 1.0 );
+    vec3 targetFog = mix( mistHorizon, cloudLit, cPuff * clamp( uCloud.x, 0.0, 1.2 ) * smoothstep( 0.15, 0.85, f ) );
+    outCol = mix( col, targetFog, gWorldFog );
+    float band = exp( -abs( wDir.y ) * 14.0 ) * smoothstep( 0.4, 1.0, f ) * uAtmos.x * 0.35 * max( uGobo2.w, paperEdgeFog );
+    outCol = mix( outCol, mistHorizon, clamp( band, 0.0, 0.8 ) );
+  }
+  return outCol;
 }
 `;
 
@@ -112,6 +184,7 @@ uniform float uAoOn;
 void main() {
   vec3 acc = vec3( 0.0 );
   float wsum = 0.0;
+  float fogAcc = 0.0;
   float coc = 0.0;
   for ( int i = 0; i < 4; i ++ ) {
     vec2 o = ( vec2( float( i & 1 ), float( i >> 1 ) ) - 0.5 ) * uTexel;
@@ -122,6 +195,7 @@ void main() {
     // favour the blurrier samples so a sharp foreground edge never leaks its colour into the blur buffer
     float w = 0.02 + abs( c );
     acc += gradeWorld( min( textureLod( tScene, uv, 0.0 ).rgb, vec3( 24.0 ) ), uv, zz, dr ) * w;
+    fogAcc += gWorldFog * w;
     wsum += w;
     if ( abs( c ) > abs( coc ) ) coc = c;
   }
@@ -130,6 +204,7 @@ void main() {
     vec2 t = uTexel * 2.0;
     float ao = 0.25 * ( texture2D( tAo, vUv + t * vec2( 0.5, 0.5 ) ).r + texture2D( tAo, vUv + t * vec2( -0.5, 0.5 ) ).r
       + texture2D( tAo, vUv + t * vec2( 0.5, -0.5 ) ).r + texture2D( tAo, vUv + t * vec2( -0.5, -0.5 ) ).r );
+    ao = mix( ao, 1.0, smoothstep( 0.25, 0.85, fogAcc / wsum ) );
     col *= mix( uAoTint, vec3( 1.0 ), ao );
   }
   gl_FragColor = vec4( col, coc );
@@ -312,11 +387,13 @@ void main() {
     sharp = mix( crisp, mix( sharp, sb, 0.8 ), smoothstep( 0.4, 1.6, ac ) );
   #endif
   sharp = gradeWorld( sharp, vUv, z, rawD );
+  float worldFog = gWorldFog;
   #ifdef POST_AO
     if ( uFx.y > 0.5 ) {
       vec2 t = uTexel * 2.0;
       float ao = 0.25 * ( texture2D( tAo, vUv + t * vec2( 0.6, 0.6 ) ).r + texture2D( tAo, vUv + t * vec2( -0.6, 0.6 ) ).r
         + texture2D( tAo, vUv + t * vec2( 0.6, -0.6 ) ).r + texture2D( tAo, vUv + t * vec2( -0.6, -0.6 ) ).r );
+      ao = mix( ao, 1.0, smoothstep( 0.25, 0.85, worldFog ) );
       sharp *= mix( uAoTint, vec3( 1.0 ), ao );
     }
   #endif
@@ -333,7 +410,7 @@ void main() {
   // (gold: a thin darker card edge); then uRimColor is a multiplier on the piece's own colour
   float rim = max( smoothstep( zs, zs * 2.6, zfar - z ), 0.55 * smoothstep( zs * 1.4, zs * 3.4, zfar2 - z ) ) * abs( uFx.z );
   if ( rim > 0.0 ) {
-    rim *= 1.0 - smoothstep( 1.5, 4.0, abs( coc ) );
+    rim *= ( 1.0 - smoothstep( 1.5, 4.0, abs( coc ) ) ) * ( 1.0 - smoothstep( 0.15, 0.65, worldFog ) );
     float mc = max( sharp.r, max( sharp.g, sharp.b ) );
     vec3 target = uFx.z < 0.0 ? sharp * uRimColor : max( uRimColor * clamp( mc * 1.7 + 0.012, 0.0, 0.95 ), sharp );
     sharp = mix( sharp, target, clamp( rim, 0.0, 1.0 ) );
@@ -472,6 +549,9 @@ export function createPost({ renderer, scene, camera, quality = 'high' }) {
     uFocusW: { value: new THREE.Vector3() },
     uFadeA: { value: new THREE.Color() },
     uFadeB: { value: new THREE.Color() },
+    uAtmos: { value: new THREE.Vector4(0.72, 0, 0, 1) },
+    uBookRim: { value: new THREE.Vector4(0, 0, 26, 26) },
+    uCloud: { value: new THREE.Vector4(0.92, 7.0, 0, 0) },
   };
   shared.uProj = common.uProj; shared.uDofA = common.uDofA; shared.uDofB = common.uDofB; shared.uDofC = common.uDofC;
   function mat(fragmentShader, uniforms, defines = {}) {
@@ -573,24 +653,36 @@ export function createPost({ renderer, scene, camera, quality = 'high' }) {
     const sinP = Math.min(0.9999, Math.max(0.05, e[9])); // -forward.y
     const cot = Math.max(0.1, Math.sqrt(1 - sinP * sinP) / sinP);
     const kD = Math.min(9, 1 / (2 * Math.atan(tanHalf) * cot));
-    shared.uDofA.value.set(fz, Math.min(0.9, Math.max(0.1, fy)), kD, D.depthWeight);
+    const fzAdj = Math.max(0.5, fz + (D.focusOffset || 0));
+    const fyAdj = Math.min(0.95, Math.max(0.05, fy + (D.focusYOffset || 0)));
+    shared.uDofA.value.set(fzAdj, fyAdj, kD, D.depthWeight);
     // a close camera (macro framing) keeps a taller band sharp, like the close-up references
     const bandScale = Math.min(D.closeBandScale ?? 1.8, Math.max(1, 12 / fz));
     shared.uDofB.value.set((D.focusBand * bandScale) / 2, Math.max(0.02, D.ramp), (D.maxBlurPx * V.dof * height) / 1080, D.nearGain);
     shared.uDofC.value.set(D.farGain, api.enabled ? 1 : 0, P.greenDesat ?? 0, 0);
     setColorCached(shared.uAoTint.value, P.aoTint);
-    // world-space falloff (gobo + fade to the surround), scaled with the camera distance
+    // world-space falloff (gobo + fade to the surround + guaranteed paper-edge cloud dissolve)
     const G = CONFIG.lights.gobo;
     const F = CONFIG.lights.fade;
-    const ks = Math.min(3, Math.max(0.82, fz / 17));
+    const fg = state.fog || {};
+    const activeWorldR = state.activeWorldRadius || (CONFIG.REVEAL_RADIUS * CONFIG.TILE_SIZE);
+    const fogStart = fg.start != null ? fg.start : Math.max(F.start, activeWorldR + 0.8);
+    const fogEnd = fg.end != null ? Math.max(fogStart + 1.0, fg.end) : Math.max(fogStart + 7.0, F.end);
+    const fogAmount = fg.amount ?? F.amount;
+    const horizonMist = fg.horizonMist ?? F.horizonMist ?? 0.78;
+    const edgeCloud = fg.edgeCloud ?? F.edgeCloud ?? 0.92;
+    const ks = state.firstPerson ? 1.0 : Math.min(1.18, Math.max(0.88, fz / 17));
     let rx = e[0];
     let rz = e[2];
     const rl = hypot2(rx, rz) || 1;
     rx /= rl; rz /= rl;
     common.uCamWorld.value.copy(camera.matrixWorld);
     // the left/right falloff spans the visible width at any camera distance
-    common.uGobo.value.set(rx, rz, 1 / Math.max(0.5, G.radius * Math.min(3, fz / 17)), api.enabled ? G.key * (1 - (G.closeRelief ?? 0) * Math.min(1, Math.max(0, (8 - fz) / 4))) : 0);
-    common.uGobo2.value.set(api.enabled ? G.tint : 0, F.start * ks, F.end * ks, api.enabled ? F.amount : 0);
+    common.uGobo.value.set(rx, rz, 1 / Math.max(0.5, G.radius * Math.min(3, fz / 17)), api.enabled && !state.firstPerson ? G.key * (1 - (G.closeRelief ?? 0) * Math.min(1, Math.max(0, (8 - fz) / 4))) : 0);
+    common.uGobo2.value.set(api.enabled ? G.tint : 0, fogStart * ks, fogEnd * ks, api.enabled ? fogAmount : 0);
+    common.uAtmos.value.set(api.enabled ? horizonMist : 0, 0, state.nightMix || 0, api.enabled ? 1 : 0);
+    common.uBookRim.value.set(state.book.x, state.book.z, state.book.hw, state.book.hd);
+    common.uCloud.value.set(api.enabled ? edgeCloud : 0, activeWorldR, state.time || 0, state.firstPerson ? 1 : 0);
     if (focus) common.uFocusW.value.copy(focus);
     const ao = M.ao.uniforms.uAo.value;
     ao.set(P.aoRadius, P.ao * V.ao, 0.012, 0);
@@ -620,10 +712,13 @@ export function createPost({ renderer, scene, camera, quality = 'high' }) {
     if (scene.background && scene.background.isColor) scene.background.copy(_bg);
   }
 
+  let sceneCalls = 0;
+  let sceneTris = 0;
   const api = {
     enabled: true,
     /** Debug view for check scripts: 0 final, 1 CoC, 2 AO, 3 blur layer, 4 scene without post. */
     view: 0,
+    stats() { return { calls: sceneCalls, triangles: sceneTris }; },
     /** Render the frame to the canvas (the ONLY place that draws to the default framebuffer). */
     render(dt) {
       resize();
@@ -637,6 +732,8 @@ export function createPost({ renderer, scene, camera, quality = 'high' }) {
       renderer.autoClear = true;
       renderer.setRenderTarget(T.scene);
       renderer.render(scene, camera);
+      sceneCalls = renderer.info.render.calls;
+      sceneTris = renderer.info.render.triangles;
 
       const depth = T.scene.depthTexture;
       const V = state.visuals; const aoOn = full && q.aoTaps > 0 && CONFIG.post.ao * V.ao > 0;

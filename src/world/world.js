@@ -847,6 +847,14 @@ export function createWorld({ scene, assets, wfc, materials, quality }) {
     if (!on) book.setTwin(rec.cx, rec.cz, 1);
   }
 
+  // ---- watercolor overhaul: hide non-terrain legacy props, keep hills/dunes/bridge + external tree clearance ----
+  const WC = W.watercolor || {};
+  const KEEP_MODELS = new Set(WC.keepModels || ['hills', 'desert_dunes', 'desert_dunes_b', 'desert_dunes_c', 'snow_drifts', 'bridge']);
+  const TERRAIN_PIECE_RX = /^(ridge_|dune_|drift_|ramp_|side_)/;
+  let showLegacyProps = !(WC.enabled);
+  let terrainVisible = true;
+  let externalClearance = null;
+
   /**
    * fixer (biome pass): per-biome prop allowlist for the generic tiles (paths, rivers, meadow, rocks ...), whose pieces are
    * heartland art. Desert / snow drop the leafy trees, flowers, haystacks, scarecrows and hedges (desert also the picket
@@ -856,7 +864,30 @@ export function createWorld({ scene, assets, wfc, materials, quality }) {
   const KEEP_TINT_RX = /^(reeds?|rock|boulder|stone|crag|haystack|fence|roof|log|well|bridge|ramp|side_|post|lantern|sign)/;
   /** integrator: the meadow model carries a hay rick and meadow_flowers a beehive; each stands on about 4 of its cells in 10 so meadows stop repeating like wallpaper. */
   const hayHidden = (cx, cz) => ((Math.imul(cx * 73856093 ^ cz * 19349663 ^ 0x5bd1e995, 2654435761) >>> 9) % 100) < (W.hayDrop ?? 60);
+  function isTerrainSubMesh(rec, i) {
+    let top = rec.meshes[i];
+    while (top.parent && top.parent !== rec.group) top = top.parent;
+    const nm = String((top && top.name) || rec.meshes[i].name || '').replace(/^.*__/, '');
+    return TERRAIN_PIECE_RX.test(nm);
+  }
   function cullFor(rec, cell, cx, cz) {
+    const isKept = KEEP_MODELS.has(rec.model);
+    if (!showLegacyProps) {
+      const hide = rec.hideBuf || (rec.hideBuf = new Uint8Array(rec.inst.length));
+      if (!isKept || !terrainVisible) {
+        hide.fill(1);
+      } else {
+        for (let i = 0; i < rec.meshes.length; i++) hide[i] = isTerrainSubMesh(rec, i) ? 0 : 1;
+      }
+      rec.hide = hide;
+      return;
+    }
+    if (!terrainVisible && isKept) {
+      const hide = rec.hideBuf || (rec.hideBuf = new Uint8Array(rec.inst.length));
+      hide.fill(1);
+      rec.hide = hide;
+      return;
+    }
     cullBiome(rec, cell, cx, cz);
     // fixer (gold pass): fewer, larger clumps with rest space between them - a share of the soft filler cards stays down.
     // shortfall pass: WHICH cards is fixed per model (cards.js isThinned), so book.js leaves them out of the flat print.
@@ -1031,21 +1062,35 @@ export function createWorld({ scene, assets, wfc, materials, quality }) {
   }
 
   function stream(dt, budget, instant) {
-    // round 3 (camera views): a far view (views.js 'wide') sees past the reveal ring, so the ring grows by state.viewReach
-    // tiles while such a view is active and shrinks back afterwards (eased: about one tile per 1.2 s, tiles ripple up / fold).
+    // Dynamic chunk radius (configurable from Dev Panel + extra tiles in First-Person) and viewReach easing.
+    const baseReveal = Math.max(2.0, Math.min(8.5, state.chunkRadius || REVEAL_RADIUS));
+    const fpBonus = state.firstPerson ? Math.max(0, Math.min(4.0, state.fpExtraRadius ?? 2.0)) : 0;
     {
-      const wantReach = Math.max(0, Math.min(W.viewReachMax ?? 1.5, state.viewReach || 0));
+      const wantReach = Math.max(0, Math.min(W.viewReachMax ?? 5.5, state.viewReach || 0));
       if (instant || last.fresh) reach = wantReach;
-      else if (reach !== wantReach) { const st = dt * (W.viewReachRate ?? 0.85); reach += Math.max(-st, Math.min(st, wantReach - reach)); }
+      else if (reach !== wantReach) {
+        const rate = Math.max(W.viewReachRate ?? 0.85, 2.2);
+        const st = dt * rate;
+        reach += Math.max(-st, Math.min(st, wantReach - reach));
+      }
     }
-    const RV = REVEAL_RADIUS + reach; const NEARV = NEAR + reach;
+    const RV = Math.min(9.5, baseReveal + reach + fpBonus);
+    const NEARV = RV * W.nearRadiusMul;
+    const foldBackR = RV + 1.25;
+    const despawnR = RV + 3.5;
+    const fwdBias = state.firstPerson ? 0.35 : W.forwardBias;
+    const backRise = state.firstPerson ? 999 : BACK_RISE;
+    const backFold = state.firstPerson ? 999 : BACK_FOLD;
+    const maxRises = Math.max(W.maxRisePerFrame, Math.ceil(RV * 2.5));
+    state.activeWorldRadius = RV * TILE_SIZE;
+
     syncView();
     makeRoom(dt, instant || last.fresh);
     const tx = last.x / TILE_SIZE; const tz = last.z / TILE_SIZE;
-    const fx = tx + last.dx * W.forwardBias; const fz = tz + last.dz * W.forwardBias;
+    const fx = tx + last.dx * fwdBias; const fz = tz + last.dz * fwdBias;
     const c0x = Math.round(tx); const c0z = Math.round(tz);
     const lead = W.inkLead;
-    const R = Math.ceil(RV + W.forwardBias + lead) + 1;
+    const R = Math.min(13, Math.ceil(RV + fwdBias + lead) + 1);
     if (c0x !== regionX || c0z !== regionZ) { regionX = c0x; regionZ = c0z; if (wfc.ensureRegion) wfc.ensureRegion(c0x, c0z, R + 1); }
 
     clock += dt;
@@ -1057,9 +1102,9 @@ export function createWorld({ scene, assets, wfc, materials, quality }) {
         if (dF >= RV + lead && dT >= NEARV + lead) continue;
         if (!book.cellTouchesPage(cx, cz)) continue;
         book.markInk(cx, cz); // the print inks in one `inkLead` before the tile is asked to rise
-        // tiles further than `foldBehind` rows BEHIND the heading are left flat (the page closes behind you)
+        // tiles further than `foldBehind` rows BEHIND the heading are left flat (disabled in First-Person for 360 surround)
         const back = -((cx - tx) * last.dx + (cz - tz) * last.dz);
-        if ((dF < RV || dT < NEARV) && (instant || back < BACK_RISE)) {
+        if ((dF < RV || dT < NEARV) && (instant || back < backRise)) {
           // a tile instance only exists while it is pending / moving / risen (flat tiles are just print)
           let rec = lookup(cx, cz);
           if (rec === null) {
@@ -1088,14 +1133,14 @@ export function createWorld({ scene, assets, wfc, materials, quality }) {
       const dT = hypot2(rec.cx - tx, rec.cz - tz);
       const dF = hypot2(rec.cx - fx, rec.cz - fz);
       const back = -((rec.cx - tx) * last.dx + (rec.cz - tz) * last.dz);
-      const want = (dF < RV || dT < NEARV) && back < BACK_FOLD;
+      const want = (dF < RV || dT < NEARV) && back < backFold;
       if (rec.pending) {
         if (!want) rec.pending = false;
         else if (book.cellOnPage(rec.cx, rec.cz, 0)) { // a tile only rises once it is wholly on the printed page
           if (instant) rise(rec);
           else if (book.inkReady(rec.cx, rec.cz)) {
             rec.timer -= dt;
-            if (rec.timer <= 0 && rises < W.maxRisePerFrame) {
+            if (rec.timer <= 0 && rises < maxRises) {
               // physics pass: a tile does not swing its flaps up through the traveller - while he is walking across a
               // still-flat tile it waits (at most riseHoldMax seconds; the opening ripple and teleports are exempt)
               if (rec.guard && rec.held < (W.riseHoldMax ?? 0) && Math.abs(last.px - rec.cx * TILE_SIZE) < HALF + 0.15 && Math.abs(last.pz - rec.cz * TILE_SIZE) < HALF + 0.15) rec.held += dt;
@@ -1108,8 +1153,8 @@ export function createWorld({ scene, assets, wfc, materials, quality }) {
       const onPage = book.cellOnPage(rec.cx, rec.cz, W.pageHysteresis);
       if (rec.shown) {
         const fold = rec.fold;
-        const behind = back >= BACK_FOLD && !instant;
-        if (fold.target === 1 && (!onPage || (!want && (behind || (dT > (FOLD_BACK_RADIUS + reach) && dF >= RV + W.foldHysteresis)) && (instant || clock - rec.flipAt >= W.minFlipInterval)))) {
+        const behind = back >= backFold && !instant;
+        if (fold.target === 1 && (!onPage || (!want && (behind || (dT > foldBackR && dF >= RV + W.foldHysteresis)) && (instant || clock - rec.flipAt >= W.minFlipInterval)))) {
           rec.flipAt = clock;
           // the row behind closes from the traveller's track outward (stagger by sideways distance)
           let delay = 0;
@@ -1134,7 +1179,7 @@ export function createWorld({ scene, assets, wfc, materials, quality }) {
         if (fold.settled && fold.target === 0) setShown(rec, false);
       }
       if (!rec.shown && !rec.pending) despawn(rec, false); // folded flat + settled: back to the pool
-      else if (dT > DESPAWN_RADIUS + 4) despawn(rec, true); // left far behind by a teleport
+      else if (dT > despawnR + 4) despawn(rec, true); // left far behind by a teleport
     }
   }
 
@@ -1233,11 +1278,20 @@ export function createWorld({ scene, assets, wfc, materials, quality }) {
     const s = classify(x, z);
     if (s === 3) return -0.05;
     if (s === 2) return FREE;
-    const f = fieldFor(qCell);
-    if (f === null) return FREE;
-    const c = sampleField(f, qU, qV);
-    if (s === 1) { const v = c + (W.blockerPadding - W.pathPadding); return v > 0 ? v + PATH_FREE : v; }
-    return c;
+    let best = FREE;
+    if (showLegacyProps || KEEP_MODELS.has(qCell.model)) {
+      const f = fieldFor(qCell);
+      if (f !== null) {
+        const c = sampleField(f, qU, qV);
+        if (s === 1) { const v = c + (W.blockerPadding - W.pathPadding); best = v > 0 ? v + PATH_FREE : v; }
+        else best = c;
+      }
+    }
+    if (externalClearance !== null && s !== 1) {
+      const ext = externalClearance(x, z);
+      if (ext < best) best = ext;
+    }
+    return best;
   }
 
   const SURFACES = ['grass', 'path', 'bridge', 'water'];
@@ -1282,7 +1336,8 @@ export function createWorld({ scene, assets, wfc, materials, quality }) {
       rebase();
       book.follow(travellerPos);
       // teleport / first frame: spawn everything at once and ink the print around the new place immediately
-      stream(dt, jump ? Infinity : W.spawnBudget, false);
+      const dynBudget = jump ? Infinity : Math.max(W.spawnBudget, Math.ceil((state.chunkRadius || REVEAL_RADIUS) * 2));
+      stream(dt, dynBudget, false);
       if (jump) book.settle(); else book.update(dt, travellerPos);
     },
     /** fixer (gold pass): re-pose the camera-facing cards for the current camera (state.listener) right now. */
@@ -1426,6 +1481,27 @@ export function createWorld({ scene, assets, wfc, materials, quality }) {
       for (let i = 0; i < batchList.length; i++) instances += batchList[i].instances;
       return { active: activeList.length, pooled: pooledCount, moving: movingCount, collapsed: wfc.size ?? 0, shown, created, batches: batchList.length, instances };
     },
+    setShowLegacyProps(on) {
+      showLegacyProps = !!on;
+      for (let i = 0; i < activeList.length; i++) {
+        const rec = activeList[i];
+        cullFor(rec, rec.cell, rec.cx, rec.cz);
+        const hide = rec.hide;
+        for (let k = 0; k < rec.inst.length; k++) rec.inst[k].b.mesh.setVisibleAt(rec.inst[k].id, rec.shown && !(hide && hide[k]));
+      }
+    },
+    getShowLegacyProps() { return showLegacyProps; },
+    setTerrainVisible(on) {
+      terrainVisible = !!on;
+      for (let i = 0; i < activeList.length; i++) {
+        const rec = activeList[i];
+        cullFor(rec, rec.cell, rec.cx, rec.cz);
+        const hide = rec.hide;
+        for (let k = 0; k < rec.inst.length; k++) rec.inst[k].b.mesh.setVisibleAt(rec.inst[k].id, rec.shown && !(hide && hide[k]));
+      }
+    },
+    getTerrainVisible() { return terrainVisible; },
+    setExternalClearance(fn) { externalClearance = typeof fn === 'function' ? fn : null; },
     dispose() {
       scene.remove(group);
       for (const b of batchList) { b.mesh.dispose(); }

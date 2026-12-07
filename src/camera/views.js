@@ -9,6 +9,7 @@ export const VIEWS = [
   { name: 'wide', cam: { distance: 14.5, pitchDeg: 47, fov: 27, screenUp: 1.0, yawDeg: 0, reach: 0.9 } }, // the whole spread
   { name: 'low', cam: { distance: 7.6, pitchDeg: 25, fov: 32, screenUp: 0.5, yawDeg: -24, reach: 0.4 } }, // low side-on diorama shot
   { name: 'postcard', cam: { distance: 9.6, pitchDeg: 30, fov: 30, screenUp: 0.55, yawDeg: 26, reach: 0.5 } }, // three-quarter from the other side
+  { name: 'first_person', cam: { firstPerson: true, distance: 0.01, pitchDeg: 0, fov: 62, screenUp: 0, yawDeg: 0, reach: 0.8 } }, // eye-level walk among the watercolor forest
 ];
 // reach = extra reveal radius in tiles (world.js reads state.viewReach): a far view sees past the ring of risen tiles
 const KEYS = ['distance', 'pitchDeg', 'yawDeg', 'fov', 'screenUp', 'reach'];
@@ -17,6 +18,7 @@ export function createViews({ follow }) {
   const C = CONFIG.camera;
   const base = {};
   for (const k of KEYS) base[k] = C[k] ?? 0;
+  base.firstPerson = false;
   const cur = { ...base };
   const from = { ...base };
   const to = { ...base };
@@ -24,21 +26,38 @@ export function createViews({ follow }) {
   let t = 1;
   const DUR = 0.9;
 
-  function go(i) {
+  function go(i, snap = false) {
+    const prevFp = Boolean(VIEWS[index].cam.firstPerson);
     index = ((i % VIEWS.length) + VIEWS.length) % VIEWS.length;
+    const nextFp = Boolean(VIEWS[index].cam.firstPerson);
     for (const k of KEYS) { from[k] = cur[k]; to[k] = VIEWS[index].cam[k] ?? base[k]; }
-    t = 0;
+    to.firstPerson = nextFp;
+    if (snap || prevFp || nextFp) {
+      for (const k of KEYS) cur[k] = to[k];
+      cur.firstPerson = nextFp;
+      state.viewReach = cur.reach || 0;
+      t = 1;
+      follow.setPose(index === 0 ? null : cur);
+    } else {
+      t = 0;
+    }
   }
   return {
     get index() { return index; },
     get name() { return VIEWS[index].name; },
     next() { go(index + 1); return VIEWS[index].name; },
-    set(i, snap = false) { go(i); if (snap) { t = 0.9999; } },
+    set(i, snap = false) { go(i, snap); },
+    setByName(name, snap = false) {
+      const i = VIEWS.findIndex((v) => v.name === name);
+      if (i >= 0) go(i, snap);
+      return VIEWS[index].name;
+    },
     update(dt) {
       if (t >= 1) return;
       t = Math.min(1, t + dt / DUR);
       const e = t * t * (3 - 2 * t);
       for (const k of KEYS) cur[k] = from[k] + (to[k] - from[k]) * e;
+      cur.firstPerson = Boolean(to.firstPerson);
       state.viewReach = cur.reach || 0;
       follow.setPose(t >= 1 && index === 0 ? null : cur);
     },

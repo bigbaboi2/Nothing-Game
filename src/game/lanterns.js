@@ -298,10 +298,11 @@ export function createLanterns(ctx) {
       sparkMat.color.setRGB(cSpark.r * sg, cSpark.g * sg, cSpark.b * sg);
 
       const p = traveller.position; const r2 = C.catchRadius * C.catchRadius; const now = state.time;
+      const propsShown = !world.getShowLegacyProps || world.getShowLegacyProps();
       let anim = false;
       for (let e = 0; e < NMAX; e++) {
         if (!on[e]) continue;
-        if (!lit[e]) {
+        if (!lit[e] && propsShown) {
           const dx = lX[e] - p.x; const dz = lZ[e] - p.z;
           if (dt > 0 && dx * dx + dz * dz < r2 && now - lSince[e] >= C.riseDelay && ctx.game.armed !== false) catchLamp(e); // armed: not before his first steps (index.js)
         }

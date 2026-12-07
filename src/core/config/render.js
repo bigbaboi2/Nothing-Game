@@ -99,7 +99,7 @@ export const lights = {
   pools: { enabled: true, radius: 1.5, strength: 1.0, color: '#ffc878', offsets: { desert_camp: [[0.0, 0.22, -0.06]] } }, // offsets: extra pools per model, tile-local [x, y, z] (campfire)
   /** World-space fade of everything to the dark surround beyond the lit area (acts as fog-to-dark at the far page). */
   // gold pass: the far page melts into a warm haze instead of a dark surround (corner / centre luma >= 0.58)
-  fade: { start: 7.5, end: 15.0, amount: 0.58, color: '#a0b99b', colorRight: '#90aaa0' },
+  fade: { start: 10.5, end: 20.5, amount: 0.98, horizonMist: 0.78, edgeCloud: 0.92, color: '#a0b99b', colorRight: '#90aaa0' },
   background: '#91aa9a',
 };
 
@@ -113,6 +113,8 @@ export const dof = {
   nearGain: 1.6, // extra blur toward the bottom of the frame / the camera
   farGain: 1.0,
   highlightBoost: 0.35, // extra weight of bright taps in the bokeh (lantern / windows)
+  focusOffset: 0.0, // world-unit offset applied to view-space focus distance
+  focusYOffset: 0.0, // screen-Y offset applied to the tilt-shift sharp band center
 };
 
 export const post = {

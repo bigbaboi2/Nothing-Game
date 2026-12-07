@@ -327,6 +327,7 @@ export function createControls({ domElement, camera, traveller }) {
   const onBlur = () => { down.clear(); activePointer = null; running = false; ctrlAlone = false; applySpeed(); };
   const onVisibility = () => { if (document.hidden) onBlur(); };
   const onPointerDown = (e) => {
+    if (state.firstPerson) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (activePointer !== null && e.pointerId !== activePointer) return; // second finger: ignore
     firstInput();
@@ -334,7 +335,10 @@ export function createControls({ domElement, camera, traveller }) {
     try { domElement.setPointerCapture(e.pointerId); } catch (err) { /* synthetic events have no capture */ }
     pick(e, false);
   };
-  const onPointerMove = (e) => { if (activePointer !== null && e.pointerId === activePointer) pick(e, true); };
+  const onPointerMove = (e) => {
+    if (state.firstPerson) return;
+    if (activePointer !== null && e.pointerId === activePointer) pick(e, true);
+  };
   const onPointerUp = (e) => {
     if (activePointer === null || e.pointerId !== activePointer) return;
     activePointer = null;

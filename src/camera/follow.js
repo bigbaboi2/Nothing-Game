@@ -38,7 +38,12 @@ export function createFollowCamera({ aspect = 16 / 9 } = {}) {
   const prevGoal = new THREE.Vector3(); // goal of the previous update
   const _right = new THREE.Vector3();
   const _up = new THREE.Vector3();
+  const _fpFwd = new THREE.Vector3();
   let clock = 0; // drift clock (sum of dt since the last snap)
+  let fpActive = false;
+  let fpNeedsHeading = false;
+  let fpYaw = 180; // north (-Z)
+  let fpPitch = -5;
 
   // ---- sight assist ---------------------------------------------------------------------------
   // When a LARGE piece (house, tower, stall: what world.js make-room cannot tip aside) hides the traveller for longer than
@@ -261,6 +266,28 @@ export function createFollowCamera({ aspect = 16 / 9 } = {}) {
     target[axis] = goal + (d + tmp) * e;
   }
 
+  function placeFirstPerson(traveller) {
+    if (fpNeedsHeading) {
+      fpNeedsHeading = false;
+      const md = traveller.moveDir;
+      fpYaw = md && (md.x || md.z) ? (Math.atan2(md.x, md.z) * 180) / Math.PI : 180;
+    }
+    const spd = Math.min(1, (traveller.speed || 0) / Math.max(0.1, CONFIG.player.speed));
+    const bob = Math.sin(clock * 8.0) * 0.015 * spd;
+    camera.position.set(traveller.position.x, traveller.position.y + 0.56 + bob, traveller.position.z);
+    const yr = fpYaw * DEG;
+    const pr = fpPitch * DEG;
+    _fpFwd.set(Math.sin(yr) * Math.cos(pr), Math.sin(pr), Math.cos(yr) * Math.cos(pr));
+    target.copy(camera.position).addScaledVector(_fpFwd, 4.5);
+    focusPoint.copy(camera.position).addScaledVector(_fpFwd, 5.5);
+    camera.up.set(0, 1, 0);
+    camera.lookAt(target);
+    const wantFov = pose.fov || 62;
+    if (camera.fov !== wantFov) { camera.fov = wantFov; camera.updateProjectionMatrix(); }
+    camera.updateMatrixWorld();
+    state.camPitch = Math.max(0, -fpPitch);
+  }
+
   return {
     /** The THREE.PerspectiveCamera used for rendering and raycasting. */
     camera,
@@ -269,9 +296,20 @@ export function createFollowCamera({ aspect = 16 / 9 } = {}) {
     /** Distance from the camera to focusPoint (world units) - for depth-of-field. */
     get focusDistance() { return camera.position.distanceTo(focusPoint); },
     get pose() { return pose; },
+    get isFirstPerson() { return fpActive; },
+    get firstPersonAngles() { return { yaw: fpYaw, pitch: fpPitch }; },
     /** Pause sight assist when fn() returns true, such as while the atlas page is open. */
     setAssistGate(fn) { gate = fn || null; },
+    addFirstPersonLook(dYawDeg, dPitchDeg) {
+      fpYaw += dYawDeg;
+      fpPitch = Math.min(48, Math.max(-42, fpPitch + dPitchDeg));
+    },
     update(dt, traveller) {
+      if (fpActive) {
+        if (dt > 0) clock += dt;
+        placeFirstPerson(traveller);
+        return;
+      }
       if (dt > 0) {
         const ua = 1 - Math.exp(-dt / 0.09);
         userCur.yaw += (userGoal.yaw - userCur.yaw) * ua;
@@ -298,6 +336,12 @@ export function createFollowCamera({ aspect = 16 / 9 } = {}) {
     },
     /** Place the camera at the traveller's initial position without smoothing. */
     snap(traveller) {
+      if (fpActive) {
+        fpNeedsHeading = true;
+        clock = 0;
+        placeFirstPerson(traveller);
+        return;
+      }
       aYaw = 0; aPitch = 0; gYaw = 0; gPitch = 0; aYawV = 0; aPitchV = 0; occT = 0; clearT = 0; checkT = 0;
       target.copy(wanted(traveller, true)); // where the spring would sit in steady state
       updateAssist(0, traveller, true);
@@ -324,8 +368,26 @@ export function createFollowCamera({ aspect = 16 / 9 } = {}) {
       setFocus(traveller);
       place();
     },
-    /** Override any of {distance,pitchDeg,yawDeg,fov,lookAhead,smoothTime,screenUp,screenRight,targetHeight,driftAmp}; null restores the defaults. */
-    setPose(overrides) { basePose = { ...C, ...(overrides || {}) }; pose = { ...basePose }; syncPose(); },
+    /** Override any of {distance,pitchDeg,yawDeg,fov,lookAhead,smoothTime,screenUp,screenRight,targetHeight,driftAmp,firstPerson}; null restores the defaults. */
+    setPose(overrides) {
+      const nextFp = Boolean(overrides && overrides.firstPerson);
+      if (!fpActive && nextFp) {
+        fpActive = true;
+        fpNeedsHeading = true;
+        fpPitch = -4;
+        state.firstPerson = true;
+        camera.near = 0.08;
+        camera.updateProjectionMatrix();
+      } else if (fpActive && !nextFp) {
+        fpActive = false;
+        state.firstPerson = false;
+        camera.near = C.near;
+        camera.updateProjectionMatrix();
+      }
+      basePose = { ...C, ...(overrides || {}) };
+      pose = { ...basePose };
+      if (!fpActive) syncPose();
+    },
     addOrbit(dYaw, dPitch) {
       userGoal.yaw += dYaw;
       userGoal.pitch = Math.min(82 - basePose.pitchDeg, Math.max(12 - basePose.pitchDeg, userGoal.pitch + dPitch));
