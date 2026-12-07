@@ -58,6 +58,7 @@ uniform vec3 uFadeB;
 uniform vec4 uAtmos; // horizonMist, -, nightMix, enabled
 uniform vec4 uBookRim; // bookCentre.x, bookCentre.z, HW, HD
 uniform vec4 uCloud; // edgeCloudStrength, activeWorldRadius, time, fpFlag
+uniform vec4 uSky; // skyReveal, horizonShift, -, -
 float wcHash( vec2 p ) {
   p = fract( p * vec2( 123.34, 456.21 ) );
   p += dot( p, p + 45.32 );
@@ -107,9 +108,16 @@ vec3 gradeWorld( vec3 col, vec2 uv, float z, float rawDepth ) {
     float bBil = wcCloudFbm( rayXZ * 0.28 - drift * 1.4 + vec2( 4.2, -7.1 ) );
     float bPuff = smoothstep( 0.34, 0.78, bFbm * 0.65 + bBil * 0.35 );
     vec3 groundVoid = mix( mistHorizon, cloudLit, bPuff * clamp( uCloud.x, 0.0, 1.2 ) );
-    float below = smoothstep( 0.06, -0.06, wDir.y ) * step( 0.05, uCloud.x );
-    vec3 targetSky = mix( mix( baseMist, skyCol, max( uAtmos.x * 0.88, uCloud.w * 0.95 ) ), groundVoid, below );
-    outCol = mix( col, targetSky, max( uGobo2.w, below ) );
+    float belowLegacy = smoothstep( 0.06, -0.06, wDir.y ) * step( 0.05, uCloud.x );
+    vec3 targetSky = mix( mix( baseMist, skyCol, max( uAtmos.x * 0.88, uCloud.w * 0.95 ) ), groundVoid, belowLegacy );
+    vec3 legacyOut = mix( col, targetSky, max( uGobo2.w, belowLegacy ) );
+
+    float adjY = wDir.y - uSky.y;
+    float below = smoothstep( 0.04, -0.08, adjY ) * step( 0.05, uCloud.x );
+    vec3 paintedSky = mix( col, groundVoid, below );
+    float hVeil = exp( -max( adjY, 0.0 ) * 16.0 ) * ( 1.0 - below ) * 0.20 * uAtmos.x;
+    paintedSky = mix( paintedSky, mix( mistHorizon, paintedSky, 0.55 ), hVeil );
+    outCol = mix( legacyOut, paintedSky, uSky.x );
   } else {
     float cFbm = wcCloudFbm( worldPos.xz * 0.14 + drift );
     float cBillow = wcCloudFbm( worldPos.xz * 0.28 - drift * 1.4 + vec2( 4.2, -7.1 ) );
@@ -192,6 +200,7 @@ void main() {
     float dr = textureLod( tDepth, uv, 0.0 ).r;
     float zz = viewZ( dr );
     float c = cocAt( uv, zz );
+    if ( dr >= 0.99999 && uSky.x > 0.01 ) c *= mix( 1.0, mix( 0.28, 0.06, uCloud.w ), uSky.x );
     // favour the blurrier samples so a sharp foreground edge never leaks its colour into the blur buffer
     float w = 0.02 + abs( c );
     acc += gradeWorld( min( textureLod( tScene, uv, 0.0 ).rgb, vec3( 24.0 ) ), uv, zz, dr ) * w;
@@ -362,6 +371,7 @@ void main() {
   float rawD = textureLod( tDepth, vUv, 0.0 ).r;
   float z = viewZ( rawD );
   float coc = cocAt( vUv, z );
+  if ( rawD >= 0.99999 && uSky.x > 0.01 ) coc *= mix( 1.0, mix( 0.28, 0.06, uCloud.w ), uSky.x );
   float rw = uSeed.y;
   vec2 ox = vec2( uTexel.x * rw, 0.0 ), oy = vec2( 0.0, uTexel.y * rw );
   float zl = viewZ( textureLod( tDepth, vUv - ox, 0.0 ).r ), zr = viewZ( textureLod( tDepth, vUv + ox, 0.0 ).r );
@@ -552,6 +562,7 @@ export function createPost({ renderer, scene, camera, quality = 'high' }) {
     uAtmos: { value: new THREE.Vector4(0.72, 0, 0, 1) },
     uBookRim: { value: new THREE.Vector4(0, 0, 26, 26) },
     uCloud: { value: new THREE.Vector4(0.92, 7.0, 0, 0) },
+    uSky: { value: new THREE.Vector4(0, 0, 0, 0) },
   };
   shared.uProj = common.uProj; shared.uDofA = common.uDofA; shared.uDofB = common.uDofB; shared.uDofC = common.uDofC;
   function mat(fragmentShader, uniforms, defines = {}) {
@@ -683,6 +694,13 @@ export function createPost({ renderer, scene, camera, quality = 'high' }) {
     common.uAtmos.value.set(api.enabled ? horizonMist : 0, 0, state.nightMix || 0, api.enabled ? 1 : 0);
     common.uBookRim.value.set(state.book.x, state.book.z, state.book.hw, state.book.hd);
     common.uCloud.value.set(api.enabled ? edgeCloud : 0, activeWorldR, state.time || 0, state.firstPerson ? 1 : 0);
+    const wcOn = CONFIG.world?.watercolor?.enabled !== false;
+    const pitch = state.camPitch ?? 42;
+    const tLow = Math.min(1, Math.max(0, (pitch - 24) / (40 - 24)));
+    const lowMix = 1 - tLow * tLow * (3 - 2 * tLow);
+    const skyReveal = wcOn && api.enabled ? (state.firstPerson ? 1 : lowMix) : 0;
+    const horizonShift = state.firstPerson ? 0 : -0.24 * lowMix;
+    common.uSky.value.set(skyReveal, horizonShift, 0, 0);
     if (focus) common.uFocusW.value.copy(focus);
     const ao = M.ao.uniforms.uAo.value;
     ao.set(P.aoRadius, P.ao * V.ao, 0.012, 0);

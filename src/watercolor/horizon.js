@@ -1,8 +1,10 @@
-// Watercolor Rim Cloud System:
-// World-anchored procedural watercolor clouds that dissolve the outer paper border and horizon cleanly.
+// Watercolor Rim Cloud System & Sky Integration:
+// World-anchored procedural watercolor clouds that dissolve the outer paper border and horizon cleanly,
+// plus watercolor sky dome and layered clouds for low-angle & first-person views.
 import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
 import { state } from '../core/state.js';
+import { createWatercolorSky } from './sky.js';
 
 const CLOUD_GRID = 10;
 const CLOUD_CELL = 4.8;
@@ -108,10 +110,12 @@ const CLOUD_FRAG = /* glsl */ `
   }
 `;
 
-export function createWatercolorHorizon({ scene, daynight }) {
+export function createWatercolorHorizon({ scene, lights, daynight }) {
   const group = new THREE.Group();
   group.name = 'watercolor-horizon';
   scene.add(group);
+
+  const sky = createWatercolorSky({ scene, lights, daynight });
 
   const settings = {
     cloudsEnabled: true,
@@ -166,7 +170,7 @@ export function createWatercolorHorizon({ scene, daynight }) {
   let simTime = 1.5;
   let nightMix = daynight && daynight.night ? 1 : 0;
 
-  function update(dt, travellerPos) {
+  function update(dt, travellerPos, camera) {
     if (dt > 0) simTime += dt;
     const targetNight = daynight && daynight.night ? 1 : 0;
     if (dt <= 0) nightMix = targetNight;
@@ -189,14 +193,20 @@ export function createWatercolorHorizon({ scene, daynight }) {
     cu.uOpacity.value = settings.cloudOpacity;
     cu.uNightMix.value = nightMix;
     cu.uFirstPerson.value = state.firstPerson ? 1 : 0;
+
+    sky.update(dt, travellerPos, camera);
   }
 
   return {
     group,
+    sky,
     settings,
     update,
-    settle(travellerPos) {
-      update(0, travellerPos);
+    settle(travellerPos, camera) {
+      update(0, travellerPos, camera);
+    },
+    setSkyEnabled(v) {
+      sky.setEnabled(v);
     },
     setCloudsEnabled(v) {
       settings.cloudsEnabled = !!v;
@@ -206,6 +216,7 @@ export function createWatercolorHorizon({ scene, daynight }) {
       settings.cloudOpacity = Math.max(0, Math.min(1.5, Number(v) || 0));
     },
     dispose() {
+      sky.dispose();
       scene.remove(group);
       basePlane.dispose();
       cloudGeo.dispose();
