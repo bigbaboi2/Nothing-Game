@@ -401,6 +401,9 @@ const LEAF_SPIRIT_VERT = /* glsl */ `
   uniform vec3 uWakePts[10];
   uniform vec3 uSunDir;
   uniform vec3 uCorePos;
+  uniform vec4 uTrunkPos;       // x,z: trunk local XZ, y: unused, z->r in .z, active in .w -> (localX, localZ, radiusLocal, active)
+  uniform float uTrunkBump;     // 0..1 flutter impulse when brushing a tree trunk
+  uniform float uWetness;
 
   varying vec2 vAtlasUv;
   varying vec3 vNormalW;
@@ -416,6 +419,7 @@ const LEAF_SPIRIT_VERT = /* glsl */ `
   varying float vShadowAO;
   varying float vSunSide;
   varying float vInnerGlow;
+  varying float vWetMask;
 
   mat3 rotY(float a) {
     float c = cos(a), s = sin(a);
@@ -671,6 +675,26 @@ const LEAF_SPIRIT_VERT = /* glsl */ `
     vec3 centerPos = mix(scatterPos, formPos, ease);
     centerPos.y += sin(ease * 3.14159265) * (0.24 + v * 0.30);
 
+    // 3b. Tree-trunk parting & rustle: leaves split cleanly around tree trunks and flutter on contact
+    if (uTrunkPos.w > 0.01) {
+      vec2 fromTrunk = centerPos.xz - uTrunkPos.xy;
+      float dTrunk = length(fromTrunk);
+      float clearR = uTrunkPos.z + 0.34;
+      float partMask = (1.0 - smoothstep(uTrunkPos.z * 0.35, clearR, dTrunk)) * uTrunkPos.w;
+      if (partMask > 0.001) {
+        vec2 pushDir = dTrunk > 0.005 ? (fromTrunk / dTrunk) : vec2(cos(aLeafOrbit.x), sin(aLeafOrbit.x));
+        // Bias parting sideways around travel direction so leaves part smoothly to left/right of the trunk
+        vec2 sideDir = vec2(-uVelXZ.y, uVelXZ.x);
+        float sideSign = dot(pushDir, sideDir) >= 0.0 ? 1.0 : -1.0;
+        vec2 splitDir = normalize(mix(pushDir, sideDir * sideSign, 0.45));
+        float pushAmt = max(0.0, clearR - dTrunk) * 0.88 + uTrunkBump * 0.14;
+        centerPos.xz += splitDir * pushAmt * partMask;
+        float rustle = sin(uFlutterPhase * 10.5 + vPhase * 28.0) * (0.045 * partMask + 0.04 * uTrunkBump);
+        centerPos.xz += pushDir * rustle;
+        centerPos.y += cos(uFlutterPhase * 9.0 + vPhase * 21.0) * 0.04 * (partMask + uTrunkBump * 0.5);
+      }
+    }
+
     // 4. Orientation: exact tangent-plane mound frame + weather-vaning airflow frame (zero self-spin!)
     vec3 eR = vec3(cos(pa), 0.0, sin(pa));
     vec3 eT = vec3(-sin(pa), 0.0, cos(pa));
@@ -767,6 +791,9 @@ const LEAF_SPIRIT_VERT = /* glsl */ `
     vSunSide = dot(normalize(volFromCore + vec3(0.0, 0.04, 0.0)), normalize(uSunDir)) * 0.5 + 0.5;
     float coreDist = length(volFromCore) / max(0.18, uMassScale);
     vInnerGlow = exp(-coreDist * 3.0) * mix(1.18, 0.52, vCoreDepth);
+    // Only the lower water-touching portion of leaves darkens, rising proportionally with uWetness (0..1 -> 0..30% slow)
+    float wetLine = mix(0.16, 0.50, clamp(uWetness, 0.0, 1.0)) + (vPhase - 0.5) * 0.14;
+    vWetMask = (1.0 - smoothstep(wetLine - 0.16, wetLine + 0.14, centerPos.y)) * clamp(uWetness, 0.0, 1.0);
 
     vec4 wp = modelMatrix * vec4(centerPos + localV, 1.0);
     vWorldPos = wp.xyz;
@@ -793,6 +820,7 @@ const LEAF_SPIRIT_FRAG = /* glsl */ `
   uniform float uVariance;
   uniform float uGlow;
   uniform float uLanternGlow;
+  uniform float uWetness;
 
   varying vec2 vAtlasUv;
   varying vec3 vNormalW;
@@ -808,6 +836,7 @@ const LEAF_SPIRIT_FRAG = /* glsl */ `
   varying float vShadowAO;
   varying float vSunSide;
   varying float vInnerGlow;
+  varying float vWetMask;
 
   float hash21(vec2 p) {
     p = fract(p * vec2(127.1, 311.7));
@@ -876,6 +905,14 @@ const LEAF_SPIRIT_FRAG = /* glsl */ `
     // Pigment pooling at the rim for crisp painted leaf overlap
     float edge = 1.0 - smoothstep(0.52, 0.94, tex.a);
     col = mix(col, col * vec3(0.68, 0.78, 0.74), edge * 0.46);
+
+    // Wet leaf darkening & subtle damp sheen ONLY on the water-touching lower portion
+    if (vWetMask > 0.005) {
+      vec3 dampCol = col * vec3(0.52, 0.58, 0.65);
+      col = mix(col, dampCol, clamp(vWetMask, 0.0, 1.0) * 0.88);
+      float wetSpec = pow(max(0.0, dot(reflect(-L, N), V)), 18.0) * clamp(vWetMask, 0.0, 1.0) * 0.24 * (1.0 - uNightMix);
+      col += vec3(0.88, 0.96, 1.0) * wetSpec;
+    }
 
     vec3 nightCol = col * vec3(0.36, 0.50, 0.78);
     col = mix(col, nightCol, uNightMix * 0.76);
@@ -1293,17 +1330,38 @@ export function createKonoha(options = {}) {
   const attrColL = new THREE.InstancedBufferAttribute(aColLight, 3);
   const attrColM = new THREE.InstancedBufferAttribute(aColMid, 3);
   const attrColS = new THREE.InstancedBufferAttribute(aColShadow, 3);
+  const attrLeafIdx = new THREE.InstancedBufferAttribute(aLeafIdx, 1);
 
   instGeo.setAttribute('aLeafOrbit', new THREE.InstancedBufferAttribute(aLeafOrbit, 4));
   instGeo.setAttribute('aLeafProps', new THREE.InstancedBufferAttribute(aLeafProps, 4));
   instGeo.setAttribute('aLeafStyle', new THREE.InstancedBufferAttribute(aLeafStyle, 4));
   instGeo.setAttribute('aLeafPile', new THREE.InstancedBufferAttribute(aLeafPile, 4));
   instGeo.setAttribute('aLeafMeta', new THREE.InstancedBufferAttribute(aLeafMeta, 4));
-  instGeo.setAttribute('aLeafIdx', new THREE.InstancedBufferAttribute(aLeafIdx, 1));
+  instGeo.setAttribute('aLeafIdx', attrLeafIdx);
   instGeo.setAttribute('aColLight', attrColL);
   instGeo.setAttribute('aColMid', attrColM);
   instGeo.setAttribute('aColShadow', attrColS);
   instGeo.instanceCount = MAX_LEAVES;
+
+  // FIFO leaf queue: index 0 = oldest (sheds FIRST), last index = newest (sheds LAST)
+  const activeOrder = [];
+  const freeSlots = [];
+  let lastShedSlot = 0;
+  function syncFifoRanks() {
+    const n = activeOrder.length;
+    for (let pos = 0; pos < n; pos++) {
+      aLeafIdx[activeOrder[pos]] = n - 1 - pos;
+    }
+    for (let j = 0; j < freeSlots.length; j++) {
+      aLeafIdx[freeSlots[j]] = MAX_LEAVES + 1;
+    }
+    attrLeafIdx.needsUpdate = true;
+  }
+  for (let i = 0; i < MAX_LEAVES; i++) {
+    if (i < config.leafCount) activeOrder.push(i);
+    else freeSlots.push(i);
+  }
+  syncFifoRanks();
 
   const wakeWorld = Array.from({ length: WAKE_COUNT }, () => new THREE.Vector3());
   const wakeVel = Array.from({ length: WAKE_COUNT }, () => new THREE.Vector3());
@@ -1341,10 +1399,13 @@ export function createKonoha(options = {}) {
       uWakePts: { value: wakeLocal },
       uSunDir: { value: new THREE.Vector3(-10, 16, 8).normalize() },
       uCorePos: { value: new THREE.Vector3(0, 0.25, 0) },
+      uTrunkPos: { value: new THREE.Vector4(0, 0, 0.2, 0) },
+      uTrunkBump: { value: 0 },
       uNightMix: { value: 0 },
       uVariance: { value: config.leafVariance },
       uGlow: { value: config.glow },
       uLanternGlow: { value: 1.0 },
+      uWetness: { value: 0 },
     },
     vertexShader: LEAF_SPIRIT_VERT,
     fragmentShader: LEAF_SPIRIT_FRAG,
@@ -1795,23 +1856,16 @@ export function createKonoha(options = {}) {
     pileShadowMat.uniforms.uShadowCol.value.copy(cS);
   }
 
-  function paintNewLeafSlots(palKey, fromIdx, toIdx) {
-    const start = Math.max(0, Math.floor(fromIdx));
-    const end = Math.min(MAX_LEAVES, Math.ceil(toIdx));
-    if (end <= start) return;
+  function paintLeafSlot(palKey, slotIdx) {
+    const idx = Math.max(0, Math.min(MAX_LEAVES - 1, Math.floor(slotIdx)));
     const pal = BASE_PALETTES[palKey] || BASE_PALETTES.heartland;
     cL.set(pal.leafLightColor);
     cM.set(pal.leafMidColor);
     cS.set(pal.leafShadowColor);
-    for (let idx = start; idx < end; idx++) {
-      const i3 = idx * 3;
-      aColLight[i3 + 0] = cL.r; aColLight[i3 + 1] = cL.g; aColLight[i3 + 2] = cL.b;
-      aColMid[i3 + 0] = cM.r; aColMid[i3 + 1] = cM.g; aColMid[i3 + 2] = cM.b;
-      aColShadow[i3 + 0] = cS.r; aColShadow[i3 + 1] = cS.g; aColShadow[i3 + 2] = cS.b;
-    }
-    attrColL.needsUpdate = true;
-    attrColM.needsUpdate = true;
-    attrColS.needsUpdate = true;
+    const i3 = idx * 3;
+    aColLight[i3 + 0] = cL.r; aColLight[i3 + 1] = cL.g; aColLight[i3 + 2] = cL.b;
+    aColMid[i3 + 0] = cM.r; aColMid[i3 + 1] = cM.g; aColMid[i3 + 2] = cM.b;
+    aColShadow[i3 + 0] = cS.r; aColShadow[i3 + 1] = cS.g; aColShadow[i3 + 2] = cS.b;
   }
 
   function applyPalette(key) {
@@ -1899,8 +1953,10 @@ export function createKonoha(options = {}) {
   }
 
   function shedColorHex() {
-    // Sample a leaf colour with a little jitter so the falling leaves are not clones
-    const sampleIdx = Math.floor(Math.random() * Math.min(MAX_LEAVES, Math.max(1, Math.floor(smoothCount)))) * 3;
+    // Sample from the oldest active leaves (front of FIFO) so ground leaves match the oldest leaves actually shedding
+    const oldestWindow = Math.max(1, Math.min(activeOrder.length, Math.ceil(activeOrder.length * 0.14)));
+    const slot = activeOrder.length > 0 ? activeOrder[Math.floor(Math.random() * oldestWindow)] : lastShedSlot;
+    const sampleIdx = Math.max(0, Math.min(MAX_LEAVES - 1, slot)) * 3;
     _col.setRGB(aColMid[sampleIdx], aColMid[sampleIdx + 1], aColMid[sampleIdx + 2]);
     const r = Math.random();
     if (r < 0.28) _col.lerp(_colB.setRGB(aColLight[sampleIdx], aColLight[sampleIdx + 1], aColLight[sampleIdx + 2]), 0.55);
@@ -2062,6 +2118,17 @@ export function createKonoha(options = {}) {
       const i = Math.max(0, Math.min(MAX_LEAVES - 1, Math.floor(idx)));
       const i3 = i * 3;
       return [aColMid[i3 + 0], aColMid[i3 + 1], aColMid[i3 + 2]];
+    },
+    isLeafSlotActive(idx) {
+      const i = Math.max(0, Math.min(MAX_LEAVES - 1, Math.floor(idx)));
+      return aLeafIdx[i] < activeOrder.length;
+    },
+    getFifoBounds() {
+      return {
+        oldest: activeOrder.length ? activeOrder[0] : -1,
+        newest: activeOrder.length ? activeOrder[activeOrder.length - 1] : -1,
+        count: activeOrder.length,
+      };
     },
     getActiveLeafCount() {
       return Math.max(MIN_LEAVES, smoothCount);
@@ -2279,6 +2346,18 @@ export function createKonoha(options = {}) {
       lu.uNightMix.value = ctx.nightMix;
       lu.uVariance.value = config.leafVariance;
       lu.uGlow.value = config.glow;
+      lu.uWetness.value = Math.max(0, Math.min(1, ctx.wetness ?? 0));
+      if (ctx.trunk) {
+        lu.uTrunkPos.value.set(
+          (ctx.trunk.x - group.position.x) * invWorldScale,
+          (ctx.trunk.z - group.position.z) * invWorldScale,
+          Math.max(0.08, (ctx.trunk.r ?? 0.16) * invWorldScale),
+          1.0,
+        );
+      } else {
+        lu.uTrunkPos.value.w = 0.0;
+      }
+      lu.uTrunkBump.value = Math.max(0, Math.min(1.5, ctx.trunkBump ?? 0));
       if (ctx.sunDir) {
         lu.uSunDir.value.copy(ctx.sunDir).normalize();
       }
@@ -2377,7 +2456,8 @@ export function createKonoha(options = {}) {
 
       // Shed botanical leaves along the curved wake while moving or gliding (down to MIN_LEAVES = 16)
       shedTimer -= dt;
-      if (assembleProg > 0.75 && (rawSpdNorm > 0.14 || ctx.isGliding) && mass > minMass + 0.001 && !ctx.nearTree && shedTimer <= 0) {
+      const allowShed = ctx.allowShed !== undefined ? !!ctx.allowShed : !ctx.nearTree;
+      if (assembleProg > 0.75 && (rawSpdNorm > 0.14 || ctx.isGliding) && mass > minMass + 0.001 && allowShed && shedTimer <= 0) {
         const rate = Math.max(0.2, config.shedRate);
         shedTimer = ((ctx.isRunning ? 0.095 : ctx.isGliding ? 0.13 : 0.17) / rate) * (0.55 + Math.random() * 0.95);
         const backX = -smoothVx;
@@ -2398,20 +2478,37 @@ export function createKonoha(options = {}) {
         );
       }
 
-      // Absorb newly added leaves up to max capacity without recoloring existing leaves
+      // FIFO leaf lifecycle: oldest leaves shed first from front of queue; newly absorbed leaves enter back of queue & shed last
       absorbTimer -= dt;
       const maxCap = Math.min(MAX_LEAVES, Math.round(config.leafCount));
       const targetInt = Math.min(maxCap, Math.max(MIN_LEAVES, Math.round(targetCount)));
-      if (targetInt < filledLeafTop) {
-        filledLeafTop = targetInt;
+      let fifoChanged = false;
+      let colorsChanged = false;
+      while (activeOrder.length > targetInt) {
+        const shedSlot = activeOrder.shift();
+        lastShedSlot = shedSlot;
+        freeSlots.push(shedSlot);
+        fifoChanged = true;
       }
-      if (ctx.nearTree) {
-        if (targetInt > filledLeafTop) {
-          if (config.autoAbsorbColor) {
-            paintNewLeafSlots(ctx.nearTree.paletteKey, filledLeafTop, targetInt);
-          }
-          filledLeafTop = targetInt;
+      const canPaintTree = !!(ctx.nearTree && ctx.allowAbsorb !== false && config.autoAbsorbColor);
+      while (activeOrder.length < targetInt && freeSlots.length > 0) {
+        const newSlot = freeSlots.shift();
+        activeOrder.push(newSlot);
+        if (canPaintTree) {
+          paintLeafSlot(ctx.nearTree.paletteKey, newSlot);
+          colorsChanged = true;
         }
+        fifoChanged = true;
+      }
+      if (fifoChanged) syncFifoRanks();
+      if (colorsChanged) {
+        attrColL.needsUpdate = true;
+        attrColM.needsUpdate = true;
+        attrColS.needsUpdate = true;
+      }
+      filledLeafTop = activeOrder.length;
+
+      if (ctx.nearTree && ctx.allowAbsorb !== false) {
         const hasRoom = mass < 0.998 && smoothCount < maxCap - 0.5;
         if (hasRoom && absorbTimer <= 0) {
           absorbTimer = 0.085;

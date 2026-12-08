@@ -274,7 +274,7 @@ async function boot() {
   const idle = { x: 0, z: 0 };
   const _right = new THREE.Vector3();
   const _sunDir = new THREE.Vector3(-0.6, 0.7, 0.3).normalize();
-  const _travExtra = { camPos: null, sunDir: _sunDir, nearTree: null, jumpPressed: false, jumpHeld: false, gust: false, assemble: false, dance: false, sprout: false };
+  const _travExtra = { camPos: null, sunDir: _sunDir, nearTree: null, nearTrunk: null, jumpPressed: false, jumpHeld: false, gust: false, assemble: false, dance: false, sprout: false };
   let prevFp = false;
   let savedTravellerVis = true;
 
@@ -289,6 +289,9 @@ async function boot() {
     _travExtra.camPos = follow.camera.position;
     _travExtra.nearTree = watercolorForest && watercolorForest.nearestTree
       ? watercolorForest.nearestTree(traveller.position.x, traveller.position.z, 1.75)
+      : null;
+    _travExtra.nearTrunk = watercolorForest && watercolorForest.nearestTrunk
+      ? watercolorForest.nearestTrunk(traveller.position.x, traveller.position.z, 0.85)
       : null;
     _travExtra.jumpPressed = !modalOpen && !!(actions && actions.jump);
     _travExtra.jumpHeld = !modalOpen && !!controls.jumpHeld;

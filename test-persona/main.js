@@ -701,6 +701,12 @@ window.__personaTest = {
   getLeafColor(idx) {
     return konoha.getLeafColor ? konoha.getLeafColor(idx) : [0, 0, 0];
   },
+  isLeafSlotActive(idx) {
+    return konoha.isLeafSlotActive ? konoha.isLeafSlotActive(idx) : false;
+  },
+  getFifoBounds() {
+    return konoha.getFifoBounds ? konoha.getFifoBounds() : { oldest: -1, newest: -1, count: 0 };
+  },
   setLeafConfig(patch) {
     Object.assign(konoha.config, patch);
     if (patch.paletteKey) konoha.applyPalette(patch.paletteKey);

@@ -172,6 +172,9 @@ export function createKonohaPanel({ traveller, fpControl, settingsStore }) {
   barTrack.appendChild(barFillEl);
   const treeStatusEl = document.createElement('div');
   treeStatusEl.id = 'pt-k-tree-status';
+  const speedStatusEl = document.createElement('div');
+  speedStatusEl.style.fontSize = '10px';
+  speedStatusEl.style.color = '#9ad6e8';
   const resBtns = document.createElement('div');
   resBtns.className = 'pt-k-btns';
   for (const [label, fn] of [
@@ -187,7 +190,7 @@ export function createKonohaPanel({ traveller, fpControl, settingsStore }) {
     b.addEventListener('click', () => { fn(); b.blur(); });
     resBtns.appendChild(b);
   }
-  sRes.append(barHead, barTrack, treeStatusEl, resBtns);
+  sRes.append(barHead, barTrack, treeStatusEl, speedStatusEl, resBtns);
 
   // 2. Quick actions
   const sActs = makeSec('Hoạt ảnh nhanh (Space / G / H / J / K)');
@@ -353,12 +356,28 @@ export function createKonohaPanel({ traveller, fpControl, settingsStore }) {
         ? 'linear-gradient(90deg, #e89f43, #f5d15b)'
         : `linear-gradient(90deg, ${konoha.config.leafMid}, ${konoha.config.leafLight})`;
     if (ls.nearTree) {
-      treeStatusEl.textContent =
-        ls.resource < 0.998
-          ? `Gần tán cây ${ls.nearTree.label} — Đang hút thêm lá mới (${active}/${maxCap})`
-          : `Gần tán cây ${ls.nearTree.label} — Đã đầy lá (${active}/${maxCap})`;
+      if (ls.resource >= 0.998) {
+        treeStatusEl.textContent = `Gần tán cây ${ls.nearTree.label} — Đã đầy lá (${active}/${maxCap})`;
+      } else if (ls.allowAbsorb) {
+        treeStatusEl.textContent = `Gần tán cây ${ls.nearTree.label} — Đang hút thêm lá mới (${active}/${maxCap})`;
+      } else {
+        treeStatusEl.textContent = `Gần tán cây ${ls.nearTree.label} — Chuẩn bị hút lá (${(ls.absorbDelayLeft ?? 1).toFixed(1)}s)`;
+      }
     } else {
-      treeStatusEl.textContent = 'Di chuyển sẽ rụng lá dần (tối thiểu 16 lá); lại gần cây để hút thêm.';
+      treeStatusEl.textContent = 'Di chuyển sẽ rụng lá dần (tối thiểu 16 lá); đi gần cây để hút thêm.';
+    }
+    const spdPct = Math.round((ls.totalSpeedMul ?? 1) * 100);
+    const wetPct = Math.round((ls.wetness ?? 0) * 100);
+    const wetSlowPct = Math.round((1 - (ls.wetMul ?? 1)) * 100);
+    if (wetPct > 2) {
+      speedStatusEl.textContent = `Tốc độ: ${spdPct}% · Ướt nước ${wetPct}% (-${wetSlowPct}% tốc độ)`;
+      speedStatusEl.style.color = '#7fd4f5';
+    } else if ((ls.leafSpeedMul ?? 1) < 0.98) {
+      speedStatusEl.textContent = `Tốc độ: ${spdPct}% (giảm do lượng lá còn ${pct}%)`;
+      speedStatusEl.style.color = '#f0c878';
+    } else {
+      speedStatusEl.textContent = `Tốc độ: ${spdPct}% (đầy lá)`;
+      speedStatusEl.style.color = '#9ad68c';
     }
   }
 

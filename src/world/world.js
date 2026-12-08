@@ -1442,6 +1442,17 @@ export function createWorld({ scene, assets, wfc, materials, quality }) {
     },
     /** Signed room around world (x,z): <= 0 blocked (water, wall, solid prop), >= CONFIG.player.radius fully free. */
     clearance: clearanceAt,
+    /** Barrier-only clearance for floating spirits (Konoha): flies freely over water & regular props, blocked only by future hills/mountains/cliffs. */
+    barrierClearance(x, z) {
+      const cx = Math.round(x / TILE_SIZE);
+      const cz = Math.round(z / TILE_SIZE);
+      const cell = cellAt(cx, cz);
+      const m = cell && cell.model ? String(cell.model) : '';
+      if (m.includes('hill') || m.includes('mountain') || m.includes('cliff')) {
+        return clearanceAt(x, z);
+      }
+      return FREE;
+    },
     /** Debug: [mesh name, top, 'T' tall | 'L' low | '-' walk-through] of a model (CONFIG.world.debugPieces !== false). */
     debugPieces(model) { return dataFor(model).pieces || []; },
     /** Ground height (world Y) under (x,z): 0 on the page, raised on a bridge deck, slightly below 0 in the gutter. */

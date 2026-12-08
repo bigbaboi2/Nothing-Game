@@ -426,11 +426,47 @@ export function createWatercolorForest({ scene, world, wfc, lights, daynight, qu
     return _nearTreeOut;
   }
 
+  const _nearTrunkOut = { x: 0, z: 0, r: 0.18, dist: 0 };
+  function nearestTrunk(x, z, maxDist = 0.85) {
+    let bestDistSq = maxDist * maxDist;
+    let bestSpec = null;
+    let bestR = 0.18;
+    const cx0 = Math.round(x / TILE_SIZE);
+    const cz0 = Math.round(z / TILE_SIZE);
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const entry = activeTiles.get(`${cx0 + dx},${cz0 + dz}`);
+        if (!entry) continue;
+        for (let i = 0; i < entry.items.length; i++) {
+          const item = entry.items[i];
+          if (!item.inst.group.visible) continue;
+          const s = item.spec;
+          if (!(s.trunkRadius > 0)) continue;
+          const ddx = x - s.wx;
+          const ddz = z - s.wz;
+          const dSq = ddx * ddx + ddz * ddz;
+          if (dSq < bestDistSq) {
+            bestDistSq = dSq;
+            bestSpec = s;
+            bestR = s.trunkRadius * settings.treeScale;
+          }
+        }
+      }
+    }
+    if (!bestSpec) return null;
+    _nearTrunkOut.x = bestSpec.wx;
+    _nearTrunkOut.z = bestSpec.wz;
+    _nearTrunkOut.r = bestR;
+    _nearTrunkOut.dist = Math.sqrt(bestDistSq);
+    return _nearTrunkOut;
+  }
+
   return {
     group,
     settings,
     trunkClearance,
     nearestTree,
+    nearestTrunk,
     getWindDir: () => _windDir,
     update(dt, travellerPos) {
       syncActiveTiles(travellerPos, false);

@@ -204,6 +204,14 @@ export function createTraveller({ scene, assets, world, materials }) {
   let idleTime = 0;
   let leafResource = 1.0;
   let lastNearTree = null;
+  let absorbDelayTimer = 0;
+  let lastAllowAbsorb = false;
+  let wetness = 0;
+  let wetSlowTimer = 0;
+  let waterRippleTimer = 0;
+  let lastInWater = false;
+  let trunkBump = 0;
+  let wasTouchingTrunk = false;
   let lastSafeX = 0;
   let lastSafeZ = 0;
   let hasLastSafe = false;
@@ -218,24 +226,14 @@ export function createTraveller({ scene, assets, world, materials }) {
         if (clearance(nx, nz) >= R) return { x: nx, z: nz };
       }
     }
-    for (let r = 0.16; r <= 4.5; r += 0.22) {
-      for (let i = 0; i < 16; i++) {
-        const a = (i / 16) * TWO_PI;
-        const nx = x + Math.cos(a) * r;
-        const nz = z + Math.sin(a) * r;
-        if (world.isWalkable(nx, nz)) return { x: nx, z: nz };
-      }
-    }
     return hasLastSafe ? { x: lastSafeX, z: lastSafeZ } : null;
   }
 
   // ---- collision ----------------------------------------------------------------------------------
-  // physics pass: a circle against the world's clearance field (world.clearance: room to the nearest blocker, <= 0 inside
-  // one / on water, >= radius = free). A step is taken when the new point is free, or at least no tighter than where
-  // we stand (so we can always walk OUT of a tight or bad spot, never deeper into one). A rejected step slides along
-  // the field gradient; a head-on hit walks round the obstacle on one side, chosen once (sidleSide) and kept.
+  // Konoha is a floating leaf-spirit: glides freely over rivers, ponds, bushes, trees & regular props;
+  // only blocked by solid mountains/hills/cliffs via world.barrierClearance.
   const R = C.radius;
-  const clearance = typeof world.clearance === 'function' ? (x, z) => world.clearance(x, z) : (x, z) => (world.isWalkable(x, z) ? R : -0.05);
+  const clearance = typeof world.barrierClearance === 'function' ? (x, z) => world.barrierClearance(x, z) : () => R;
   const room = (x, z) => { const c = clearance(x, z); return c > R ? R : c; };
   let curC = NaN; // clearance where we stand (NaN = unknown)
   let blocked = false; // sliding / sidling since the last run of free steps
@@ -428,8 +426,8 @@ export function createTraveller({ scene, assets, world, materials }) {
     },
     /** Collision state for checks: { c: clearance here, blocked, side, stall }. */
     get collide() { return { c: curC, blocked, side: sidleSide, stall: stallRun, rounding: fol.on, gaveUp: fol.done }; },
-    /** True if the feet may stand at world (x,z). */
-    canStand(x, z) { return world.isWalkable(x, z); },
+    /** True if the feet may stand at world (x,z). Konoha glides freely except solid hills/mountains. */
+    canStand(x, z) { return clearance(x, z) > 0; },
     /** True if the whole body fits at world (x,z) (clearance >= radius): what click-to-walk routes through. */
     canPass(x, z) { return clearance(x, z) >= R; },
     /** Ground height (world Y) at (x,z). */
@@ -446,7 +444,10 @@ export function createTraveller({ scene, assets, world, materials }) {
       // -- shortfall pass: rounding an obstacle. Held against a wall, a corner or a bank for roundAfter seconds, he follows
       // its outline (the contour of the clearance field, one hand kept) until he is past the point where he was held and
       // the way on is free, then walks on. Gives up after roundMax units; a new input direction starts afresh.
-      const SPD = C.speed * (state.speedMul || 1); // Shift = run, Ctrl toggle = stroll (controls.js)
+      // Speed scales with remaining leaf ratio (52%..100%) and progressive wetness (0%..-30% max slow)
+      const leafSpeedMul = 0.52 + 0.48 * leafResource;
+      const wetMul = 1.0 - 0.30 * wetness;
+      const SPD = C.speed * (state.speedMul || 1) * leafSpeedMul * wetMul; // Shift = run, Ctrl toggle = stroll (controls.js)
       let wx = ix; let wz = iz; let wsp = SPD;
       if (C.round !== false) {
         const q = group.position;
@@ -636,8 +637,8 @@ export function createTraveller({ scene, assets, world, materials }) {
         if (isGliding) jumpVel = Math.max(-0.92, jumpVel);
         peakJumpY = Math.max(peakJumpY, jumpY);
         if (jumpY <= 0) {
-          // If landing on water or inside a prop after jumping over it, skip smoothly onto the nearest walkable bank
-          if (!world.isWalkable(p.x, p.z) || clearance(p.x, p.z) < R * 0.5) {
+          // Only rescue if landing inside a solid mountain/hill barrier (water & regular props are freely flyable)
+          if (clearance(p.x, p.z) < R * 0.5) {
             const safe = findNearestSafeSpot(p.x, p.z);
             if (safe) {
               const sdx = safe.x - p.x;
@@ -653,12 +654,10 @@ export function createTraveller({ scene, assets, world, materials }) {
                 autoGlideLeft = 0;
                 justLanded = true;
               } else {
-                // Buoyant water-skip hop toward nearest shore so player never gets stuck in a river
                 jumpY = 0.07;
                 jumpVel = 2.35;
                 velocity.x = (sdx / sd) * Math.max(1.6, C.speed * 1.4);
                 velocity.z = (sdz / sd) * Math.max(1.6, C.speed * 1.4);
-                leafTrails.ripple?.(p.x, p.z, 0.9);
               }
             } else {
               jumpY = 0; jumpVel = 0; isJumping = false; isGliding = false; autoGlideLeft = 0; justLanded = true;
@@ -674,23 +673,78 @@ export function createTraveller({ scene, assets, world, materials }) {
           }
         }
       }
+
+      // Progressive water wetness: longer in water -> higher wetness (0..1) -> up to -30% slow & darker lower leaves; dries over 5s after leaving
+      const surfaceNow = world.surfaceAt ? world.surfaceAt(p.x, p.z) : 'grass';
+      const inWater = surfaceNow === 'water' && jumpY < 0.14;
+      lastInWater = inWater;
+      if (waterRippleTimer > 0) waterRippleTimer = Math.max(0, waterRippleTimer - dt);
+      if (inWater) {
+        if (wetness < 0.28) wetness = 0.28; // immediate light dampness on water contact
+        wetness = Math.min(1.0, wetness + dt * 0.26); // builds up to 100% (-30% max slow) over ~2.8s in water
+        wetSlowTimer = 5.0;
+        if ((actualSpeed > 0.12 || justLanded) && waterRippleTimer <= 0) {
+          leafTrails.ripple?.(p.x, p.z, justLanded ? 0.95 : 0.65);
+          waterRippleTimer = 0.30;
+        }
+      } else {
+        if (wetSlowTimer > 0) wetSlowTimer = Math.max(0, wetSlowTimer - dt);
+        if (wetness > 0) wetness = Math.max(0, wetness - dt * 0.20); // dries smoothly over 5s
+      }
+
+      // Tree trunk brush/impact: trigger flutter agitation & a small rustle of leaves when parting around a trunk
+      const nearTrunk = (ex && ex.nearTrunk) || null;
+      const touchingTrunk = !!(nearTrunk && nearTrunk.dist < nearTrunk.r + 0.34 && jumpY < 0.55);
+      if (touchingTrunk && !wasTouchingTrunk && actualSpeed > 0.18) {
+        trunkBump = 1.0;
+        if (leafTrails && leafResource > 0.08) {
+          for (let k = 0; k < 3; k++) {
+            const ang = Math.random() * TWO_PI;
+            leafTrails.spawnLeaf(
+              p.x + Math.cos(ang) * 0.14,
+              groundY + jumpY + 0.22 + Math.random() * 0.16,
+              p.z + Math.sin(ang) * 0.14,
+              Math.cos(ang) * 0.75,
+              0.35 + Math.random() * 0.3,
+              Math.sin(ang) * 0.75,
+              konoha.config.leafMid,
+              0.55,
+            );
+          }
+        }
+      }
+      wasTouchingTrunk = touchingTrunk;
+      trunkBump = Math.max(0, trunkBump - dt * 2.8);
+
       if (actualSpeed > 0.08 || isJumping) idleTime = 0;
       else idleTime += dt;
-      if (!isJumping && world.isWalkable(p.x, p.z) && clearance(p.x, p.z) >= R * 0.5) {
+      if (!isJumping && clearance(p.x, p.z) >= R * 0.5) {
         lastSafeX = p.x;
         lastSafeZ = p.z;
         hasLastSafe = true;
       }
 
-      // Full Konoha resource loop: shed leaves down to MIN_LEAVES (16) when moving; absorb new leaves from nearby forest trees
+      // Always shed leaves while moving; absorb missing leaves even while moving after a 1.0s cooldown/delay
       const nearTree = (ex && ex.nearTree) || null;
       lastNearTree = nearTree;
       const minLeaves = konoha.getMinResource ? konoha.getMinResource() : 0.057;
-      if (nearTree) {
-        leafResource = Math.min(1.0, leafResource + dt * 0.34);
-      } else if (actualSpeed > 0.14) {
-        const rate = ((state.speedMul || 1) > 1.2 ? 0.036 : 0.018) * konoha.config.shedRate;
+      if (actualSpeed > 0.14) {
+        const rate = ((state.speedMul || 1) > 1.2 ? 0.045 : 0.024) * konoha.config.shedRate;
         leafResource = Math.max(minLeaves, leafResource - rate * dt);
+      }
+      if (!nearTree) {
+        absorbDelayTimer = 1.0;
+      } else if (absorbDelayTimer > 0) {
+        absorbDelayTimer = Math.max(0, absorbDelayTimer - dt);
+      }
+      const allowAbsorb = !!(nearTree && absorbDelayTimer <= 0 && leafResource < 0.998);
+      lastAllowAbsorb = allowAbsorb;
+      if (allowAbsorb) {
+        leafResource = Math.min(1.0, leafResource + dt * 0.22);
+        if (leafResource >= 0.998) {
+          // Once refilled to 100%, wait 1s again so moving through forests still sheds leaves naturally before next absorb
+          absorbDelayTimer = 1.0;
+        }
       }
 
       konoha.group.visible = group.visible;
@@ -713,6 +767,11 @@ export function createTraveller({ scene, assets, world, materials }) {
         idleTime,
         nightMix: state.nightMix || 0,
         nearTree,
+        allowAbsorb,
+        allowShed: actualSpeed > 0.14 && !allowAbsorb,
+        trunk: touchingTrunk ? nearTrunk : null,
+        trunkBump,
+        wetness,
         resource: leafResource,
         trails: leafTrails,
         time: clock,
@@ -726,13 +785,23 @@ export function createTraveller({ scene, assets, world, materials }) {
       lanternAnchor.position.set(0, Math.max(0.06, _coreWorld.y - p.y), 0);
     },
     getLeafState() {
+      const leafSpeedMul = 0.52 + 0.48 * leafResource;
+      const wetMul = 1.0 - 0.30 * wetness;
       return {
         resource: leafResource,
         activeLeaves: konoha.getActiveLeafCount ? konoha.getActiveLeafCount() : Math.round(leafResource * konoha.config.leafCount),
         maxLeaves: konoha.config.leafCount,
         nearTree: lastNearTree,
+        allowAbsorb: lastAllowAbsorb,
+        absorbDelayLeft: absorbDelayTimer,
         isJumping,
         isGliding,
+        inWater: lastInWater,
+        wetness,
+        wetSlowLeft: wetSlowTimer,
+        leafSpeedMul,
+        wetMul,
+        totalSpeedMul: leafSpeedMul * wetMul,
       };
     },
     setLeafResource(v) {
@@ -755,6 +824,8 @@ export function createTraveller({ scene, assets, world, materials }) {
     teleport(x, z, dx, dz) {
       groundY = world.heightAt(x, z) || 0;
       jumpY = 0; jumpVel = 0; isJumping = false; isGliding = false; autoGlideLeft = 0; idleTime = 0;
+      wetness = 0; wetSlowTimer = 0; waterRippleTimer = 0; lastInWater = false;
+      absorbDelayTimer = 0; trunkBump = 0; wasTouchingTrunk = false;
       lastSafeX = x; lastSafeZ = z; hasLastSafe = true;
       group.position.set(x, groundY, z);
       velocity.set(0, 0, 0);
