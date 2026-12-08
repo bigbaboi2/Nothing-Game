@@ -17,6 +17,7 @@ import { createPost } from './render/post.js';
 import { createMaterials } from './render/materials.js';
 import { createPaperAudio } from './audio/paper.js';
 import { createMusic } from './audio/music.js';
+import { createLeafAudio } from './audio/leaves.js';
 import { createDayNight } from './render/daynight.js';
 import { createWorldBees } from './life/pollinators.js';
 import { createLife } from './life/life.js';
@@ -105,6 +106,7 @@ async function boot() {
   const post = createPost({ renderer, scene, camera: follow.camera, quality });
   const audio = createPaperAudio({ muted });
   const music = createMusic({ audio });
+  const leafAudio = createLeafAudio({ audio });
   const daynight = createDayNight({ scene, night: params.get('night') === '1' });
   const wcCfg = CONFIG.world.watercolor || {};
   // ambient life + weather (leaves, snow, rain, birds, chimney smoke, fireflies ...): 2 draw calls; ?life=0 disables it
@@ -274,7 +276,7 @@ async function boot() {
   const idle = { x: 0, z: 0 };
   const _right = new THREE.Vector3();
   const _sunDir = new THREE.Vector3(-0.6, 0.7, 0.3).normalize();
-  const _travExtra = { camPos: null, sunDir: _sunDir, nearTree: null, nearTrunk: null, jumpPressed: false, jumpHeld: false, gust: false, assemble: false, dance: false, sprout: false };
+  const _travExtra = { camPos: null, sunDir: _sunDir, nearTree: null, nearTrunk: null, nearBush: null, jumpPressed: false, jumpHeld: false, gust: false, assemble: false, dance: false, sprout: false };
   let prevFp = false;
   let savedTravellerVis = true;
 
@@ -292,6 +294,9 @@ async function boot() {
       : null;
     _travExtra.nearTrunk = watercolorForest && watercolorForest.nearestTrunk
       ? watercolorForest.nearestTrunk(traveller.position.x, traveller.position.z, 0.85)
+      : null;
+    _travExtra.nearBush = watercolorForest && watercolorForest.nearestBush
+      ? watercolorForest.nearestBush(traveller.position.x, traveller.position.z, 1.05)
       : null;
     _travExtra.jumpPressed = !modalOpen && !!(actions && actions.jump);
     _travExtra.jumpHeld = !modalOpen && !!controls.jumpHeld;
@@ -338,6 +343,39 @@ async function boot() {
     if (watercolorForest) watercolorForest.update(dt, p);
     if (painterlyGrass) painterlyGrass.update(dt, p);
     if (watercolorHorizon) watercolorHorizon.update(dt, p, follow.camera);
+    if (leafAudio && traveller.getLeafState) {
+      const ls = traveller.getLeafState();
+      const fStats = watercolorForest ? watercolorForest.stats() : null;
+      leafAudio.update(dt, {
+        speed: traveller.speed,
+        walkSpeed: CONFIG.player.speed,
+        runSpeed: CONFIG.player.speed * (CONFIG.player.runMul ?? 1.8),
+        resource: ls.resource,
+        wetness: ls.wetness,
+        inWater: ls.inWater,
+        surface: ls.surface,
+        isJumping: ls.isJumping,
+        isGliding: ls.isGliding,
+        danceAmt: ls.danceAmt,
+        yawRate: ls.yawRate,
+        justJumped: ls.justJumped,
+        justLanded: ls.justLanded,
+        landImpact: ls.landImpact,
+        justBrushedTrunk: ls.justBrushedTrunk,
+        justLeftTrunk: ls.justLeftTrunk,
+        touchingTrunk: ls.touchingTrunk,
+        trunkBump: ls.trunkBump,
+        inBush: ls.inBush,
+        bushOverlap: ls.bushOverlap,
+        justEnteredBush: ls.justEnteredBush,
+        justLeftBush: ls.justLeftBush,
+        allowAbsorb: ls.allowAbsorb,
+        windStrength: watercolorForest ? watercolorForest.settings.windStrength : 1.0,
+        forestDensity: fStats ? Math.min(1, fStats.totalVisible / 24) : 0.45,
+        gustTriggered: _travExtra.gust,
+        assembleTriggered: _travExtra.assemble,
+      });
+    }
     materials.update(dt);
     settingsStore.update(dt);
     devPanel.update(dt);

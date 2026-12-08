@@ -847,9 +847,11 @@ export function createWorld({ scene, assets, wfc, materials, quality }) {
     if (!on) book.setTwin(rec.cx, rec.cz, 1);
   }
 
-  // ---- watercolor overhaul: hide non-terrain legacy props, keep hills/dunes/bridge + external tree clearance ----
+  // ---- watercolor overhaul: hide non-terrain legacy props (legacy paper bridge replaced by watercolor wooden bridge) ----
   const WC = W.watercolor || {};
-  const KEEP_MODELS = new Set(WC.keepModels || ['hills', 'desert_dunes', 'desert_dunes_b', 'desert_dunes_c', 'snow_drifts', 'bridge']);
+  const KEEP_MODELS = new Set(
+    (WC.keepModels || ['hills', 'desert_dunes', 'desert_dunes_b', 'desert_dunes_c', 'snow_drifts']).filter((m) => m !== 'bridge'),
+  );
   const TERRAIN_PIECE_RX = /^(ridge_|dune_|drift_|ramp_|side_)/;
   let showLegacyProps = !(WC.enabled);
   let terrainVisible = true;

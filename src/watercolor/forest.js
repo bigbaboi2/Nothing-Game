@@ -2,12 +2,14 @@
 // across active WFC tiles with biome-adaptive palettes, distance VFX LOD, and trunk collision.
 import * as THREE from 'three';
 import { TILE_SIZE } from '../core/config.js';
+import { rotToY } from '../core/models.js';
 import { state } from '../core/state.js';
 import { rngAt } from '../core/rng.js';
 import { PALETTE_KEYS, chooseTreePaletteKey, getPalette } from './palettes.js';
 import { getTree1MaterialSet, createTree1Instance } from './tree1.js';
 import { getTree2MaterialSet, createTree2Instance } from './tree2.js';
 import { getBushMaterialSet, createBushInstance } from './bush.js';
+import { getBridgeMaterialSet, createBridgeInstance } from './bridge.js';
 import { DEFAULT_WIND, windAngleToVec2 } from './wind.js';
 
 const DENSE_FOREST = new Set(['forest', 'deep_pines', 'snow_pines', 'blossom_orchard']);
@@ -84,14 +86,15 @@ export function createWatercolorForest({ scene, world, wfc, lights, daynight, qu
     wireframe: false,
   };
 
-  const matSets = { tree1: new Map(), tree2: new Map(), bush: new Map() };
+  const matSets = { tree1: new Map(), tree2: new Map(), bush: new Map(), bridge: new Map() };
   for (const key of PALETTE_KEYS) {
     matSets.tree1.set(key, getTree1MaterialSet(key));
     matSets.tree2.set(key, getTree2MaterialSet(key));
     matSets.bush.set(key, getBushMaterialSet(key));
+    matSets.bridge.set(key, getBridgeMaterialSet(key));
   }
 
-  const pools = { tree1: [], tree2: [], bush: [] };
+  const pools = { tree1: [], tree2: [], bush: [], bridge: [] };
   const activeTiles = new Map(); // tileKey -> { cx, cz, cell, items: [{ spec, inst, currentScale }] }
 
   let simTime = 3.1;
@@ -107,6 +110,7 @@ export function createWatercolorForest({ scene, world, wfc, lights, daynight, qu
     if (!inst) {
       if (type === 'tree1') inst = createTree1Instance(matSet);
       else if (type === 'tree2') inst = createTree2Instance(matSet);
+      else if (type === 'bridge') inst = createBridgeInstance(matSet);
       else inst = createBushInstance(matSet, settings.quality);
       group.add(inst.group);
     } else {
@@ -135,13 +139,29 @@ export function createWatercolorForest({ scene, world, wfc, lights, daynight, qu
 
   function buildTileSpec(cx, cz, cell) {
     const model = cell.model;
-    if (TERRAIN_SKIP.has(model)) return [];
     const biome = cell.biome || 'heartland';
     const rng = rngAt(cx, cz, (wfc.seed || 0) ^ 0x4f31b9);
-    const macro = groveNoise(cx, cz, wfc.seed || 0);
-    const items = [];
     const baseX = cx * TILE_SIZE;
     const baseZ = cz * TILE_SIZE;
+
+    // Painterly wooden footbridge replacing the legacy paper bridge on every 'bridge' tile
+    if (model === 'bridge') {
+      const palKey = chooseTreePaletteKey(biome, rng(), settings.forcePalette, 0, rng());
+      return [{
+        type: 'bridge',
+        wx: baseX,
+        wy: 0,
+        wz: baseZ,
+        rotY: rotToY(cell.rot),
+        baseScale: 1.0,
+        trunkRadius: 0,
+        paletteKey: palKey,
+      }];
+    }
+
+    if (TERRAIN_SKIP.has(model)) return [];
+    const macro = groveNoise(cx, cz, wfc.seed || 0);
+    const items = [];
     const HALF = TILE_SIZE * 0.46;
 
     const palTemplate = getPalette(settings.forcePalette || biome);
@@ -285,10 +305,11 @@ export function createWatercolorForest({ scene, world, wfc, lights, daynight, qu
 
       for (let j = 0; j < entry.items.length; j++) {
         const { spec, inst } = entry.items[j];
-        const s = Math.max(0.001, pop * spec.baseScale * settings.treeScale);
+        const scaleMul = spec.type === 'bridge' ? 1.0 : settings.treeScale;
+        const s = Math.max(0.001, pop * spec.baseScale * scaleMul);
         inst.group.visible = settings.visible && pop > 0.01;
         inst.group.scale.setScalar(s);
-        if (travellerPos) {
+        if (travellerPos && inst.setFxVisible) {
           const dx = spec.wx - travellerPos.x;
           const dz = spec.wz - travellerPos.z;
           inst.setFxVisible(settings.fxEnabled && dx * dx + dz * dz <= fxR2);
@@ -344,7 +365,7 @@ export function createWatercolorForest({ scene, world, wfc, lights, daynight, qu
       pixelRatio: typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1,
     };
 
-    for (const kind of ['tree1', 'tree2', 'bush']) {
+    for (const kind of ['tree1', 'tree2', 'bush', 'bridge']) {
       for (const matSet of matSets[kind].values()) {
         matSet.update(params);
       }
@@ -406,6 +427,7 @@ export function createWatercolorForest({ scene, world, wfc, lights, daynight, qu
           const item = entry.items[i];
           if (!item.inst.group.visible) continue;
           const s = item.spec;
+          if (s.type === 'bridge') continue;
           const ddx = x - s.wx;
           const ddz = z - s.wz;
           const dSq = ddx * ddx + ddz * ddz;
@@ -441,6 +463,7 @@ export function createWatercolorForest({ scene, world, wfc, lights, daynight, qu
           const item = entry.items[i];
           if (!item.inst.group.visible) continue;
           const s = item.spec;
+          if (s.type === 'bridge') continue;
           if (!(s.trunkRadius > 0)) continue;
           const ddx = x - s.wx;
           const ddz = z - s.wz;
@@ -461,12 +484,52 @@ export function createWatercolorForest({ scene, world, wfc, lights, daynight, qu
     return _nearTrunkOut;
   }
 
+  const _nearBushOut = { x: 0, z: 0, r: 0.45, dist: 0, overlap: 0 };
+  function nearestBush(x, z, maxDist = 1.05) {
+    let bestDistSq = maxDist * maxDist;
+    let bestSpec = null;
+    let bestR = 0.45;
+    const cx0 = Math.round(x / TILE_SIZE);
+    const cz0 = Math.round(z / TILE_SIZE);
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const entry = activeTiles.get(`${cx0 + dx},${cz0 + dz}`);
+        if (!entry) continue;
+        for (let i = 0; i < entry.items.length; i++) {
+          const item = entry.items[i];
+          if (!item.inst.group.visible) continue;
+          const s = item.spec;
+          if (s.type !== 'bush') continue;
+          const ddx = x - s.wx;
+          const ddz = z - s.wz;
+          const dSq = ddx * ddx + ddz * ddz;
+          if (dSq < bestDistSq) {
+            bestDistSq = dSq;
+            bestSpec = s;
+            bestR = Math.max(0.32, s.baseScale * 2.45 * settings.treeScale);
+          }
+        }
+      }
+    }
+    if (!bestSpec) return null;
+    const dist = Math.sqrt(bestDistSq);
+    const touchR = bestR + 0.24;
+    if (dist > touchR) return null;
+    _nearBushOut.x = bestSpec.wx;
+    _nearBushOut.z = bestSpec.wz;
+    _nearBushOut.r = bestR;
+    _nearBushOut.dist = dist;
+    _nearBushOut.overlap = Math.max(0, Math.min(1, 1 - dist / touchR));
+    return _nearBushOut;
+  }
+
   return {
     group,
     settings,
     trunkClearance,
     nearestTree,
     nearestTrunk,
+    nearestBush,
     getWindDir: () => _windDir,
     update(dt, travellerPos) {
       syncActiveTiles(travellerPos, false);
@@ -489,7 +552,7 @@ export function createWatercolorForest({ scene, world, wfc, lights, daynight, qu
           if (item.inst.setCastShadow) item.inst.setCastShadow(settings.castShadows);
         }
       }
-      for (const k of ['tree1', 'tree2', 'bush']) {
+      for (const k of ['tree1', 'tree2', 'bush', 'bridge']) {
         for (const inst of pools[k]) {
           if (inst.setCastShadow) inst.setCastShadow(settings.castShadows);
         }
@@ -512,7 +575,7 @@ export function createWatercolorForest({ scene, world, wfc, lights, daynight, qu
     },
     setWireframe(v) {
       settings.wireframe = !!v;
-      for (const kind of ['tree1', 'tree2', 'bush']) {
+      for (const kind of ['tree1', 'tree2', 'bush', 'bridge']) {
         for (const matSet of matSets[kind].values()) matSet.setWireframe(settings.wireframe);
       }
     },
@@ -541,7 +604,7 @@ export function createWatercolorForest({ scene, world, wfc, lights, daynight, qu
     },
     dispose() {
       rebuild();
-      for (const k of ['tree1', 'tree2', 'bush']) {
+      for (const k of ['tree1', 'tree2', 'bush', 'bridge']) {
         for (const inst of pools[k]) inst.dispose();
         pools[k].length = 0;
         for (const ms of matSets[k].values()) ms.dispose();

@@ -210,8 +210,20 @@ export function createTraveller({ scene, assets, world, materials }) {
   let wetSlowTimer = 0;
   let waterRippleTimer = 0;
   let lastInWater = false;
+  let lastSurface = 'grass';
   let trunkBump = 0;
   let wasTouchingTrunk = false;
+  let lastTouchingTrunk = false;
+  let lastJustLeftTrunk = false;
+  let wasInBush = false;
+  let lastInBush = false;
+  let lastBushOverlap = 0;
+  let lastJustEnteredBush = false;
+  let lastJustLeftBush = false;
+  let lastJustJumped = false;
+  let lastJustLanded = false;
+  let lastLandImpact = 0;
+  let lastJustBrushedTrunk = false;
   let lastSafeX = 0;
   let lastSafeZ = 0;
   let hasLastSafe = false;
@@ -566,12 +578,7 @@ export function createTraveller({ scene, assets, world, materials }) {
       if (moved > 1e-6) {
         const before = phase;
         phase += (moved / C.stepLength) * Math.PI;
-        let foot = -1;
-        if (before < Math.PI && phase >= Math.PI) foot = 1;
-        if (phase >= TWO_PI) { phase -= TWO_PI; foot = 0; }
-        if (foot >= 0 && actualSpeed > 0.3) {
-          bus.emit('step', { x: p.x, z: p.z, foot, speed: actualSpeed, surface: world.surfaceAt ? world.surfaceAt(p.x, p.z) : 'grass' });
-        }
+        if (phase >= TWO_PI) phase -= TWO_PI;
       } else if (phase !== 0) {
         // standing: bring the feet together under the body without a footfall
         const rest = Math.round(phase / Math.PI) * Math.PI;
@@ -613,6 +620,7 @@ export function createTraveller({ scene, assets, world, materials }) {
 
       // ---- Konoha jump / glide physics & living leaf-spirit update ----
       const ex = extra || null;
+      let justJumped = false;
       if (ex) {
         if (ex.gust) konoha.triggerGust();
         if (ex.assemble) konoha.triggerAssemble();
@@ -623,6 +631,7 @@ export function createTraveller({ scene, assets, world, materials }) {
           jumpVel = 3.85;
           peakJumpY = 0;
           isGliding = false;
+          justJumped = true;
         }
       }
       if (autoGlideLeft > 0) autoGlideLeft = Math.max(0, autoGlideLeft - dt);
@@ -676,6 +685,7 @@ export function createTraveller({ scene, assets, world, materials }) {
 
       // Progressive water wetness: longer in water -> higher wetness (0..1) -> up to -30% slow & darker lower leaves; dries over 5s after leaving
       const surfaceNow = world.surfaceAt ? world.surfaceAt(p.x, p.z) : 'grass';
+      lastSurface = surfaceNow;
       const inWater = surfaceNow === 'water' && jumpY < 0.14;
       lastInWater = inWater;
       if (waterRippleTimer > 0) waterRippleTimer = Math.max(0, waterRippleTimer - dt);
@@ -695,7 +705,9 @@ export function createTraveller({ scene, assets, world, materials }) {
       // Tree trunk brush/impact: trigger flutter agitation & a small rustle of leaves when parting around a trunk
       const nearTrunk = (ex && ex.nearTrunk) || null;
       const touchingTrunk = !!(nearTrunk && nearTrunk.dist < nearTrunk.r + 0.34 && jumpY < 0.55);
-      if (touchingTrunk && !wasTouchingTrunk && actualSpeed > 0.18) {
+      const justBrushedTrunk = touchingTrunk && !wasTouchingTrunk && actualSpeed > 0.14;
+      const justLeftTrunk = !touchingTrunk && wasTouchingTrunk;
+      if (justBrushedTrunk) {
         trunkBump = 1.0;
         if (leafTrails && leafResource > 0.08) {
           for (let k = 0; k < 3; k++) {
@@ -714,7 +726,25 @@ export function createTraveller({ scene, assets, world, materials }) {
         }
       }
       wasTouchingTrunk = touchingTrunk;
+      lastTouchingTrunk = touchingTrunk;
+      lastJustLeftTrunk = justLeftTrunk;
       trunkBump = Math.max(0, trunkBump - dt * 2.8);
+
+      // Low bush foliage interaction (continuous dense micro-rustling while inside a bush, stops only upon exiting)
+      const nearBush = (ex && ex.nearBush) || null;
+      const inBush = !!(nearBush && nearBush.overlap > 0.02 && jumpY < 0.42);
+      const justEnteredBush = inBush && !wasInBush;
+      const justLeftBush = !inBush && wasInBush;
+      wasInBush = inBush;
+      lastInBush = inBush;
+      lastBushOverlap = inBush ? nearBush.overlap : 0;
+      lastJustEnteredBush = justEnteredBush;
+      lastJustLeftBush = justLeftBush;
+
+      lastJustJumped = justJumped;
+      lastJustLanded = justLanded;
+      lastLandImpact = landImpact;
+      lastJustBrushedTrunk = justBrushedTrunk;
 
       if (actualSpeed > 0.08 || isJumping) idleTime = 0;
       else idleTime += dt;
@@ -797,11 +827,25 @@ export function createTraveller({ scene, assets, world, materials }) {
         isJumping,
         isGliding,
         inWater: lastInWater,
+        surface: lastSurface,
         wetness,
         wetSlowLeft: wetSlowTimer,
         leafSpeedMul,
         wetMul,
         totalSpeedMul: leafSpeedMul * wetMul,
+        danceAmt: konoha.getDanceAmt ? konoha.getDanceAmt() : 0,
+        yawRate,
+        justJumped: lastJustJumped,
+        justLanded: lastJustLanded,
+        landImpact: lastLandImpact,
+        justBrushedTrunk: lastJustBrushedTrunk,
+        justLeftTrunk: lastJustLeftTrunk,
+        touchingTrunk: lastTouchingTrunk,
+        trunkBump,
+        inBush: lastInBush,
+        bushOverlap: lastBushOverlap,
+        justEnteredBush: lastJustEnteredBush,
+        justLeftBush: lastJustLeftBush,
       };
     },
     setLeafResource(v) {

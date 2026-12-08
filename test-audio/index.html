@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Konoha Audio Lab v2 — Tinh Linh Lá Bay</title>
+  <style>
+    :root {
+      --bg: #0f1412;
+      --panel: #17201c;
+      --card: #1e2a24;
+      --border: #2c3e35;
+      --text: #e8f1eb;
+      --muted: #93aba0;
+      --accent: #74c69d;
+      --accent-2: #52b788;
+      --water: #56cfe1;
+      --warn: #e9c46a;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      background: radial-gradient(circle at top, #18251e 0%, var(--bg) 65%);
+      color: var(--text);
+      padding: 24px 16px 48px;
+    }
+    .wrap {
+      max-width: 980px;
+      margin: 0 auto;
+      display: grid;
+      gap: 16px;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px 20px;
+    }
+    header h1 { margin: 0; font-size: 20px; font-weight: 650; }
+    header p { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
+    .controls-top { display: flex; align-items: center; gap: 10px; }
+    button {
+      font: inherit;
+      cursor: pointer;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      padding: 9px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      transition: background 0.14s, border-color 0.14s, transform 0.08s;
+    }
+    button:hover { border-color: var(--accent); background: #24342c; }
+    button:active { transform: scale(0.97); }
+    button.primary {
+      background: var(--accent-2);
+      color: #081c15;
+      border-color: var(--accent);
+      padding: 10px 20px;
+      font-size: 14px;
+    }
+    button.primary.playing { background: #e76f51; border-color: #f4a261; color: #fff; }
+    button.active {
+      background: #274437;
+      border-color: var(--accent);
+      color: #d8f3dc;
+      box-shadow: 0 0 0 1px rgba(116, 198, 157, 0.35);
+    }
+    button.water.active { border-color: var(--water); color: #caf0f8; background: #183640; }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .card h2 {
+      margin: 0;
+      font-size: 14px;
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      color: var(--accent);
+    }
+    .note {
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.5;
+      background: rgba(116, 198, 157, 0.06);
+      border: 1px solid rgba(116, 198, 157, 0.18);
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 8px; }
+    .btn-row button { flex: 1 1 auto; }
+    .pads {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 10px;
+    }
+    .pad {
+      padding: 13px 12px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 4px;
+      text-align: left;
+    }
+    .pad span.sub { font-size: 11px; font-weight: 400; color: var(--muted); }
+    .slider-row {
+      display: grid;
+      grid-template-columns: 165px 1fr 52px;
+      align-items: center;
+      gap: 10px;
+      font-size: 13px;
+    }
+    .slider-row label { color: var(--muted); }
+    .slider-row output { text-align: right; font-variant-numeric: tabular-nums; font-size: 12px; }
+    input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; }
+    canvas#scope {
+      width: 100%;
+      height: 68px;
+      background: #0b100e;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      display: block;
+    }
+    .footer-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .toast { color: var(--warn); font-weight: 600; min-height: 16px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>Konoha Audio Lab v4 — Ma Sát Tấm Lá Mềm & Sample Thật</h1>
+        <p>Đã bỏ các xung cứng kiểu "hạt va nhau", chuyển sang ma sát tấm lá trượt êm — và hỗ trợ nạp file thu tiếng lá thật (.mp3/.wav) để so sánh A/B.</p>
+      </div>
+      <div class="controls-top">
+        <button id="btnToggle" class="primary">▶ Bật âm thanh</button>
+        <button id="btnMuteEnv">Tắt gió/rừng (Solo nhân vật)</button>
+      </div>
+    </header>
+
+    <canvas id="scope" width="900" height="68"></canvas>
+
+    <!-- Primary Event Pads (User's Core Focus!) -->
+    <section class="card">
+      <h2>1. Thử các hành động & hoạt ảnh của Tinh Linh Lá (Bấm nhiều lần sẽ biến thiên, không lặp giống nhau)</h2>
+      <div class="pads">
+        <button class="pad" id="padTurn">
+          <span>↩️ Đổi hướng gấp (Turn)</span>
+          <span class="sub">Quán tính làm các lá va đập & quét stereo</span>
+        </button>
+        <button class="pad" id="padStop">
+          <span>🛑 Dừng lại (Stop / Settle)</span>
+          <span class="sub">Đuôi lá dồn tới rồi sột soạt lắng dần</span>
+        </button>
+        <button class="pad" id="padHit">
+          <span>🌳 Đâm vật thể / Thân cây</span>
+          <span class="sub">Tiếng chạm gỗ/vật cản + lá tẽ 2 bên</span>
+        </button>
+        <button class="pad" id="padWhirl">
+          <span>🌪️ Lốc xoáy lá (Whirlwind)</span>
+          <span class="sub">Luồng lá xoáy 360° quanh nhân vật</span>
+        </button>
+        <button class="pad" id="padTransform">
+          <span>✨ Biến hình / Tụ lá</span>
+          <span class="sub">Lá rời gom nhanh vào tâm rồi kết hình</span>
+        </button>
+        <button class="pad" id="padAbsorb">
+          <span>🍃 Hút lá từ cây (Absorb)</span>
+          <span class="sub">Dải lá rì rào bay nhập vào cơ thể</span>
+        </button>
+        <button class="pad" id="padJump">
+          <span>⬆️ Nhảy lên (Jump)</span>
+          <span class="sub">Luồng khí nâng + lá xoáy bay lên</span>
+        </button>
+        <button class="pad" id="padLand">
+          <span>⬇️ Tiếp đất / Chạm mặt</span>
+          <span class="sub">Đệm lá êm (hoặc té nước nếu ở Nước)</span>
+        </button>
+        <button class="pad" id="padSplash">
+          <span>💦 Chạm nước (Splash)</span>
+          <span class="sub">Té nước sạch + róc rách + tong tong</span>
+        </button>
+        <button class="pad" id="padDrop">
+          <span>💧 Giọt tong tong</span>
+          <span class="sub">Giọt nước nhỏ xuống riêng lẻ</span>
+        </button>
+      </div>
+    </section>
+
+    <div class="grid-2">
+      <!-- State & Environment -->
+      <section class="card">
+        <h2>2. Trạng thái bay & Môi trường</h2>
+
+        <div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:6px;">Trạng thái di chuyển (không có tiếng chân!):</div>
+          <div class="btn-row" id="motionGroup">
+            <button data-motion="idle">Đứng yên</button>
+            <button data-motion="cruise" class="active">Bay lướt thẳng</button>
+            <button data-motion="fast">Bay nhanh</button>
+            <button data-motion="whirlwind">Đang quay lốc</button>
+            <button data-motion="glide">Lượn trên không</button>
+          </div>
+        </div>
+
+        <div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:6px;">Môi trường:</div>
+          <div class="btn-row" id="envGroup">
+            <button data-env="land" class="active">🌿 Trên cạn (Bay không chạm chân)</button>
+            <button data-env="water" class="water">💧 Mặt nước (Róc rách + Tong tong)</button>
+          </div>
+        </div>
+
+        <div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:6px;">Nguồn âm thanh lá (So sánh A/B):</div>
+          <div class="btn-row" id="sourceGroup">
+            <button data-source="procedural" class="active">🎛️ Tổng hợp tấm lá mềm (v4)</button>
+            <button data-source="sample" id="btnSampleMode" disabled>🎙️ Dùng file lá thu thật</button>
+          </div>
+          <div style="margin-top:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <label for="fileSample" style="cursor:pointer;padding:7px 12px;border-radius:8px;border:1px dashed var(--accent);font-size:12px;color:var(--accent);background:rgba(116,198,157,0.08);">
+              📂 Nạp file tiếng lá thật (.mp3 / .wav / .ogg)
+            </label>
+            <input id="fileSample" type="file" accept="audio/*" style="display:none;" />
+            <span id="sampleInfo" style="font-size:12px;color:var(--muted);">Chưa nạp file mẫu</span>
+          </div>
+        </div>
+
+        <div class="note">
+          <b>Gợi ý nghe thử:</b> Bật <b>Tắt gió/rừng (Solo)</b> rồi để chế độ <b>Bay lướt thẳng</b> — bạn sẽ thấy rất êm, chỉ thi thoảng có tiếng lá đuôi bay ra hoặc lá va ngẫu nhiên. Sau đó bấm thử <b>Đổi hướng gấp</b>, <b>Dừng lại</b>, <b>Đâm vật thể</b>, <b>Lốc xoáy</b> và <b>Biến hình</b>.
+        </div>
+      </section>
+
+      <!-- Live Sliders -->
+      <section class="card">
+        <h2>3. Tinh chỉnh thông số trực tiếp</h2>
+
+        <div class="slider-row">
+          <label for="slSpeed">Tốc độ bay</label>
+          <input id="slSpeed" type="range" min="0.15" max="1.2" step="0.01" value="0.65" />
+          <output id="outSpeed">0.65</output>
+        </div>
+        <div class="slider-row">
+          <label for="slSparse">Tần suất lá bay thẳng</label>
+          <input id="slSparse" type="range" min="0" max="1.2" step="0.02" value="0.55" />
+          <output id="outSparse">0.55</output>
+        </div>
+        <div class="slider-row">
+          <label for="slEvent">Âm lượng sự kiện lá</label>
+          <input id="slEvent" type="range" min="0.2" max="1.5" step="0.02" value="0.90" />
+          <output id="outEvent">0.90</output>
+        </div>
+        <div class="slider-row">
+          <label for="slSwarm">Độ dày đám lá xung quanh</label>
+          <input id="slSwarm" type="range" min="0.3" max="1.6" step="0.05" value="1.00" />
+          <output id="outSwarm">1.00</output>
+        </div>
+        <div class="slider-row">
+          <label for="slTone">Độ sáng âm lá (Hz)</label>
+          <input id="slTone" type="range" min="2000" max="6800" step="50" value="5200" />
+          <output id="outTone">5200</output>
+        </div>
+        <div class="slider-row">
+          <label for="slBabble">Nước róc rách</label>
+          <input id="slBabble" type="range" min="0" max="1.5" step="0.02" value="0.85" />
+          <output id="outBabble">0.85</output>
+        </div>
+        <div class="slider-row">
+          <label for="slDrop">Giọt nước tong tong</label>
+          <input id="slDrop" type="range" min="0" max="1.5" step="0.02" value="0.90" />
+          <output id="outDrop">0.90</output>
+        </div>
+        <div class="slider-row">
+          <label for="slWind">Độ mạnh gió rừng</label>
+          <input id="slWind" type="range" min="0" max="1.5" step="0.02" value="0.40" />
+          <output id="outWind">0.40</output>
+        </div>
+        <div class="slider-row">
+          <label for="slForest">Mật độ rừng cây</label>
+          <input id="slForest" type="range" min="0" max="1.0" step="0.02" value="0.45" />
+          <output id="outForest">0.45</output>
+        </div>
+      </section>
+    </div>
+
+    <div class="footer-bar">
+      <div class="btn-row" style="max-width:340px;">
+        <button id="btnCopy">📋 Copy thông số JSON</button>
+        <button id="btnReset">↺ Mặc định</button>
+      </div>
+      <div class="toast" id="toast"></div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { createAudioLab } from './synth.js';
+
+    const lab = createAudioLab();
+    const btnToggle = document.getElementById('btnToggle');
+    const btnMuteEnv = document.getElementById('btnMuteEnv');
+    const toast = document.getElementById('toast');
+
+    function showToast(msg) {
+      toast.textContent = msg;
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => { toast.textContent = ''; }, 2400);
+    }
+
+    function syncPlayBtn() {
+      const on = lab.isRunning();
+      btnToggle.textContent = on ? '⏸ Tạm dừng âm thanh' : '▶ Bật âm thanh';
+      btnToggle.classList.toggle('playing', on);
+    }
+
+    btnToggle.addEventListener('click', () => {
+      if (lab.isRunning()) lab.stop();
+      else lab.start();
+      syncPlayBtn();
+    });
+
+    btnMuteEnv.addEventListener('click', () => {
+      lab.params.muteEnv = !lab.params.muteEnv;
+      btnMuteEnv.classList.toggle('active', lab.params.muteEnv);
+      btnMuteEnv.textContent = lab.params.muteEnv ? '🔇 Đang tắt gió/rừng (Solo)' : 'Tắt gió/rừng (Solo nhân vật)';
+    });
+
+    function bindGroup(id, attr, key) {
+      const el = document.getElementById(id);
+      el.addEventListener('click', (e) => {
+        const btn = e.target.closest('button');
+        if (!btn) return;
+        lab.params[key] = btn.getAttribute(attr);
+        for (const b of el.querySelectorAll('button')) b.classList.toggle('active', b === btn);
+        if (!lab.isRunning()) { lab.start(); syncPlayBtn(); }
+      });
+    }
+    bindGroup('motionGroup', 'data-motion', 'motionMode');
+    bindGroup('envGroup', 'data-env', 'environment');
+
+    const sourceGroup = document.getElementById('sourceGroup');
+    const btnSampleMode = document.getElementById('btnSampleMode');
+    const sampleInfo = document.getElementById('sampleInfo');
+    sourceGroup.addEventListener('click', (e) => {
+      const btn = e.target.closest('button');
+      if (!btn || btn.disabled) return;
+      lab.params.sourceMode = btn.getAttribute('data-source');
+      for (const b of sourceGroup.querySelectorAll('button')) b.classList.toggle('active', b === btn);
+    });
+    document.getElementById('fileSample').addEventListener('change', async (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (!f) return;
+      try {
+        const res = await lab.loadSampleFile(f);
+        btnSampleMode.disabled = false;
+        for (const b of sourceGroup.querySelectorAll('button')) b.classList.toggle('active', b === btnSampleMode);
+        sampleInfo.textContent = `${res.name} (${res.duration.toFixed(1)}s)`;
+        if (!lab.isRunning()) { lab.start(); syncPlayBtn(); }
+        showToast('Đã nạp file tiếng lá thật! Thử bấm các nút hành động để nghe.');
+      } catch (err) {
+        showToast('Không giải mã được file âm thanh này.');
+      }
+    });
+
+    const sliderMap = [
+      ['slSpeed', 'outSpeed', 'speed'],
+      ['slSparse', 'outSparse', 'cruiseSparse'],
+      ['slEvent', 'outEvent', 'eventIntensity'],
+      ['slSwarm', 'outSwarm', 'swarmRichness'],
+      ['slTone', 'outTone', 'leafToneHz'],
+      ['slBabble', 'outBabble', 'waterBabbleVol'],
+      ['slDrop', 'outDrop', 'waterDropVol'],
+      ['slWind', 'outWind', 'windStrength'],
+      ['slForest', 'outForest', 'forestDensity'],
+    ];
+    for (const [slId, outId, key] of sliderMap) {
+      const sl = document.getElementById(slId);
+      const out = document.getElementById(outId);
+      sl.addEventListener('input', () => {
+        const v = Number(sl.value);
+        lab.params[key] = v;
+        out.textContent = key === 'leafToneHz' ? String(Math.round(v)) : v.toFixed(2);
+      });
+    }
+
+    document.getElementById('padTurn').addEventListener('click', () => lab.triggerTurn());
+    document.getElementById('padStop').addEventListener('click', () => lab.triggerStop());
+    document.getElementById('padHit').addEventListener('click', () => lab.triggerObstacleHit());
+    document.getElementById('padWhirl').addEventListener('click', () => lab.triggerWhirlwindBurst());
+    document.getElementById('padTransform').addEventListener('click', () => lab.triggerTransform());
+    document.getElementById('padAbsorb').addEventListener('click', () => lab.triggerAbsorb());
+    document.getElementById('padJump').addEventListener('click', () => lab.triggerJump());
+    document.getElementById('padLand').addEventListener('click', () => lab.triggerLand());
+    document.getElementById('padSplash').addEventListener('click', () => lab.triggerWaterSplash(1.0));
+    document.getElementById('padDrop').addEventListener('click', () => lab.triggerWaterDrop());
+
+    document.getElementById('btnCopy').addEventListener('click', async () => {
+      const txt = JSON.stringify(lab.params, null, 2);
+      try {
+        await navigator.clipboard.writeText(txt);
+        showToast('Đã copy JSON thông số! Dán lại vào chat để chốt.');
+      } catch {
+        console.log(txt);
+        showToast('Đã in thông số ra Console (F12).');
+      }
+    });
+
+    document.getElementById('btnReset').addEventListener('click', () => {
+      lab.resetParams();
+      for (const [slId, outId, key] of sliderMap) {
+        const sl = document.getElementById(slId);
+        const out = document.getElementById(outId);
+        const v = lab.params[key];
+        sl.value = v;
+        out.textContent = key === 'leafToneHz' ? String(Math.round(v)) : v.toFixed(2);
+      }
+      showToast('Đã đặt lại thông số mặc định.');
+    });
+
+    const canvas = document.getElementById('scope');
+    const c2d = canvas.getContext('2d');
+    const wave = new Uint8Array(1024);
+    function drawScope() {
+      requestAnimationFrame(drawScope);
+      const w = canvas.width;
+      const h = canvas.height;
+      c2d.fillStyle = '#0b100e';
+      c2d.fillRect(0, 0, w, h);
+      c2d.strokeStyle = 'rgba(116,198,157,0.16)';
+      c2d.beginPath();
+      c2d.moveTo(0, h / 2);
+      c2d.lineTo(w, h / 2);
+      c2d.stroke();
+
+      const an = lab.getAnalyser();
+      if (!an || !lab.isRunning()) return;
+      an.getByteTimeDomainData(wave);
+      c2d.strokeStyle = lab.params.environment === 'water' ? '#56cfe1' : '#74c69d';
+      c2d.lineWidth = 1.8;
+      c2d.beginPath();
+      const step = w / wave.length;
+      for (let i = 0; i < wave.length; i++) {
+        const y = ((wave[i] - 128) / 128) * (h * 0.44) + h * 0.5;
+        if (i === 0) c2d.moveTo(0, y);
+        else c2d.lineTo(i * step, y);
+      }
+      c2d.stroke();
+    }
+    drawScope();
+  </script>
+</body>
+</html>
