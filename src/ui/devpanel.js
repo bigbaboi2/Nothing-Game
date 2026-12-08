@@ -188,10 +188,10 @@ export function createDevPanel({
   const wrap = document.createElement('div');
   wrap.id = 'pt-dev-wrap';
   wrap.innerHTML = `
-    <button id="pt-dev-pill" type="button" title="Mở Dev & Settings (F3 / F4 / \`)">DEV · F3/F4 · <span id="pt-dev-pill-fps">--</span> FPS</button>
-    <div id="pt-dev-panel" role="dialog" aria-label="Dev & Settings Studio">
+    <button id="pt-dev-pill" type="button" title="Mở cấu hình game (F4 / \`)">F4 · GAME · <span id="pt-dev-pill-fps">--</span> FPS</button>
+    <div id="pt-dev-panel" role="dialog" aria-label="Game Config Studio">
       <div id="pt-dev-head">
-        <strong>DEV &amp; SETTINGS</strong>
+        <strong>GAME CONFIG (F4)</strong>
         <div class="pt-dev-head-acts">
           <button id="pt-q-dn" class="pt-dev-mini" type="button" title="Ngày / Đêm (N)">Đêm</button>
           <button id="pt-q-free" class="pt-dev-mini" type="button" title="Camera tự do (cuộn / chuột phải / R)">Freecam</button>
@@ -293,7 +293,7 @@ export function createDevPanel({
   const onKeyDown = (e) => {
     if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
     const tag = document.activeElement?.tagName;
-    if (e.code === 'F3' || e.code === 'F4') {
+    if (e.code === 'F4') {
       e.preventDefault();
       e.stopPropagation();
       setOpen(!open);

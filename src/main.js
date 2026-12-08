@@ -28,6 +28,7 @@ import { createWatercolorForest } from './watercolor/forest.js';
 import { createPainterlyGrass } from './watercolor/grass.js';
 import { createWatercolorHorizon } from './watercolor/horizon.js';
 import { createDevPanel } from './ui/devpanel.js';
+import { createKonohaPanel } from './ui/konohapanel.js';
 // Allocation-free two-dimensional length.
 const hypot2 = (a, b) => Math.sqrt(a * a + b * b);
 
@@ -224,7 +225,7 @@ async function boot() {
   });
   window.addEventListener('pointermove', (e) => {
     if (follow.isFirstPerson) {
-      if (!fpMouseLook || game.modal() || devPanel.open()) return;
+      if (!fpMouseLook || game.modal() || devPanel.open() || konohaPanel.open()) return;
       let dx = 0;
       let dy = 0;
       if (document.pointerLockElement === canvas) {
@@ -272,6 +273,8 @@ async function boot() {
   // ---- one simulation tick (order is part of the contract) ------------------------------------
   const idle = { x: 0, z: 0 };
   const _right = new THREE.Vector3();
+  const _sunDir = new THREE.Vector3(-0.6, 0.7, 0.3).normalize();
+  const _travExtra = { camPos: null, sunDir: _sunDir, nearTree: null, jumpPressed: false, jumpHeld: false, gust: false, assemble: false, dance: false, sprout: false };
   let prevFp = false;
   let savedTravellerVis = true;
 
@@ -279,7 +282,21 @@ async function boot() {
     state.time = loop.time;
     state.frame = loop.frame;
     const input = controls.getInput(dt) || idle;
-    traveller.update(dt, game.modal() ? idle : input); // No walking while a game modal is open.
+    const actions = controls.consumeActions ? controls.consumeActions() : null;
+    const modalOpen = game.modal();
+    _sunDir.copy(lights.key.position).sub(lights.key.target.position);
+    if (_sunDir.lengthSq() > 1e-6) _sunDir.normalize();
+    _travExtra.camPos = follow.camera.position;
+    _travExtra.nearTree = watercolorForest && watercolorForest.nearestTree
+      ? watercolorForest.nearestTree(traveller.position.x, traveller.position.z, 1.75)
+      : null;
+    _travExtra.jumpPressed = !modalOpen && !!(actions && actions.jump);
+    _travExtra.jumpHeld = !modalOpen && !!controls.jumpHeld;
+    _travExtra.gust = !modalOpen && !!(actions && actions.gust);
+    _travExtra.assemble = !modalOpen && !!(actions && actions.assemble);
+    _travExtra.dance = !modalOpen && !!(actions && actions.dance);
+    _travExtra.sprout = !modalOpen && !!(actions && actions.sprout);
+    traveller.update(dt, modalOpen ? idle : input, _travExtra); // No walking while a game modal is open.
     const p = traveller.position;
     const t = state.traveller;
     t.x = p.x; t.y = p.y; t.z = p.z;
@@ -310,12 +327,18 @@ async function boot() {
     if (animals) animals.update(dt);
     game.update(dt);
     lights.update(dt, traveller, follow.camera);
+    // Gentle organic firefly-swarm flicker on the traveller's warm lantern light
+    if (lights.lantern) {
+      const flicker = 1.0 + 0.06 * Math.sin(state.time * 5.2) + 0.04 * Math.sin(state.time * 8.9 + 1.1);
+      lights.lantern.intensity *= flicker;
+    }
     if (watercolorForest) watercolorForest.update(dt, p);
     if (painterlyGrass) painterlyGrass.update(dt, p);
     if (watercolorHorizon) watercolorHorizon.update(dt, p, follow.camera);
     materials.update(dt);
     settingsStore.update(dt);
     devPanel.update(dt);
+    konohaPanel.update(dt);
   }
 
   function render(dt) {
@@ -352,7 +375,9 @@ async function boot() {
     set(v) { setFpMouseLook(v, false); },
   };
   const devPanel = createDevPanel({ renderer, scene, world, wfc, traveller, follow, lights, post, daynight, life, game, views, music, audio, settingsStore, watercolorForest, painterlyGrass, watercolorHorizon, fpControl });
+  const konohaPanel = createKonohaPanel({ traveller, fpControl, settingsStore });
   window.__atlasDev = devPanel;
+  window.__konohaDev = konohaPanel;
 
   // ---- hint (the only on-screen text) -----------------------------------------------------------
   if (showHint) {

@@ -305,14 +305,33 @@ export function createControls({ domElement, camera, traveller }) {
   let running = false;
   let strolling = false;
   let ctrlAlone = false;
+  let jumpHeld = false;
+  const pendingActions = { jump: false, gust: false, assemble: false, dance: false, sprout: false };
+  const actionsSnapshot = { jump: false, gust: false, assemble: false, dance: false, sprout: false };
   const applySpeed = () => { state.speedMul = running ? (CONFIG.player.runMul ?? 1.8) : strolling ? (CONFIG.player.slowMul ?? 0.6) : 1; };
+  const isTypingTarget = (t) => t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA');
   const onModDown = (e) => {
+    if (isTypingTarget(e.target)) return;
     if (e.key === 'Shift') { running = true; applySpeed(); }
     if (e.key === 'Control') { if (!e.repeat) ctrlAlone = true; } else ctrlAlone = false;
+    if (!e.metaKey && !e.ctrlKey && !e.altKey) {
+      if (e.code === 'Space') {
+        e.preventDefault();
+        firstInput();
+        if (!e.repeat) pendingActions.jump = true;
+        jumpHeld = true;
+      } else if (!e.repeat) {
+        if (e.code === 'KeyG') pendingActions.gust = true;
+        else if (e.code === 'KeyH') pendingActions.assemble = true;
+        else if (e.code === 'KeyJ') pendingActions.dance = true;
+        else if (e.code === 'KeyK') pendingActions.sprout = true;
+      }
+    }
   };
   const onModUp = (e) => {
     if (e.key === 'Shift') { running = false; applySpeed(); }
     if (e.key === 'Control' && ctrlAlone) { ctrlAlone = false; strolling = !strolling; applySpeed(); }
+    if (e.code === 'Space') jumpHeld = false;
   };
   window.addEventListener('keydown', onModDown);
   window.addEventListener('keyup', onModUp);
@@ -324,7 +343,7 @@ export function createControls({ domElement, camera, traveller }) {
     if (target) dropTarget();
   };
   const onKeyUp = (e) => { down.delete(e.code); };
-  const onBlur = () => { down.clear(); activePointer = null; running = false; ctrlAlone = false; applySpeed(); };
+  const onBlur = () => { down.clear(); activePointer = null; running = false; ctrlAlone = false; jumpHeld = false; applySpeed(); };
   const onVisibility = () => { if (document.hidden) onBlur(); };
   const onPointerDown = (e) => {
     if (state.firstPerson) return;
@@ -375,6 +394,20 @@ export function createControls({ domElement, camera, traveller }) {
   return {
     /** Current click-to-walk target {x,z} in world space, or null. */
     get target() { return target; },
+    get jumpHeld() { return jumpHeld; },
+    consumeActions() {
+      actionsSnapshot.jump = pendingActions.jump;
+      actionsSnapshot.gust = pendingActions.gust;
+      actionsSnapshot.assemble = pendingActions.assemble;
+      actionsSnapshot.dance = pendingActions.dance;
+      actionsSnapshot.sprout = pendingActions.sprout;
+      pendingActions.jump = false;
+      pendingActions.gust = false;
+      pendingActions.assemble = false;
+      pendingActions.dance = false;
+      pendingActions.sprout = false;
+      return actionsSnapshot;
+    },
     clearTarget() { if (target) dropTarget(); },
     /** The inked target mark (THREE.Mesh on the page). */
     mark,

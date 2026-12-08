@@ -392,10 +392,45 @@ export function createWatercolorForest({ scene, world, wfc, lights, daynight, qu
     return minC;
   }
 
+  const _nearTreeOut = { x: 0, z: 0, radius: 1.75, paletteKey: 'heartland', label: 'Heartland' };
+  function nearestTree(x, z, maxDist = 1.75) {
+    let bestDistSq = maxDist * maxDist;
+    let bestSpec = null;
+    const cx0 = Math.round(x / TILE_SIZE);
+    const cz0 = Math.round(z / TILE_SIZE);
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const entry = activeTiles.get(`${cx0 + dx},${cz0 + dz}`);
+        if (!entry) continue;
+        for (let i = 0; i < entry.items.length; i++) {
+          const item = entry.items[i];
+          if (!item.inst.group.visible) continue;
+          const s = item.spec;
+          const ddx = x - s.wx;
+          const ddz = z - s.wz;
+          const dSq = ddx * ddx + ddz * ddz;
+          if (dSq < bestDistSq) {
+            bestDistSq = dSq;
+            bestSpec = s;
+          }
+        }
+      }
+    }
+    if (!bestSpec) return null;
+    const pal = getPalette(bestSpec.paletteKey);
+    _nearTreeOut.x = bestSpec.wx;
+    _nearTreeOut.z = bestSpec.wz;
+    _nearTreeOut.radius = maxDist;
+    _nearTreeOut.paletteKey = bestSpec.paletteKey;
+    _nearTreeOut.label = (pal && pal.label) || bestSpec.paletteKey;
+    return _nearTreeOut;
+  }
+
   return {
     group,
     settings,
     trunkClearance,
+    nearestTree,
     getWindDir: () => _windDir,
     update(dt, travellerPos) {
       syncActiveTiles(travellerPos, false);

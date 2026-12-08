@@ -16,6 +16,8 @@ import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
 import { bus } from '../core/events.js';
 import { state } from '../core/state.js';
+import { createKonoha } from './konoha.js';
+import { createTrailSystem } from './leafTrails.js';
 // integration: V8's Math.hypot allocates (rest-argument array) on every call; this 2-argument form is allocation-free.
 const hypot2 = (a, b) => Math.sqrt(a * a + b * b);
 
@@ -154,8 +156,27 @@ export function createTraveller({ scene, assets, world, materials }) {
     else if (holds(armR)) armRFactor = C.holdArmFactor;
   }
 
+  // Hide legacy paper puppet meshes and rename any legacy 'lantern' so lights.js tracks Konoha's firefly swarm core
+  model.traverse((o) => {
+    if (o.name === 'lantern') o.name = 'legacy_lantern';
+  });
+  model.visible = false;
+
   rig.add(model);
   group.add(rig);
+
+  // Living leaf-spirit Konoha + internal firefly-swarm lantern anchor
+  const KONOHA_SCALE = 0.68;
+  const konoha = createKonoha({ worldScale: KONOHA_SCALE });
+  konoha.snapAssembled();
+  scene.add(konoha.group);
+  const leafTrails = createTrailSystem(scene);
+  const lanternAnchor = new THREE.Object3D();
+  lanternAnchor.name = 'lantern';
+  lanternAnchor.position.set(0, 0.24, 0);
+  group.add(lanternAnchor);
+  const _coreWorld = new THREE.Vector3();
+
   scene.add(group);
 
   // ---- state ------------------------------------------------------------------------------------
@@ -174,6 +195,39 @@ export function createTraveller({ scene, assets, world, materials }) {
   let prevForward = 0; // forward speed last tick (for acceleration)
   let groundY = 0;
   let actualSpeed = 0;
+  let jumpY = 0;
+  let jumpVel = 0;
+  let isJumping = false;
+  let isGliding = false;
+  let autoGlideLeft = 0;
+  let peakJumpY = 0;
+  let idleTime = 0;
+  let leafResource = 1.0;
+  let lastNearTree = null;
+  let lastSafeX = 0;
+  let lastSafeZ = 0;
+  let hasLastSafe = false;
+
+  function findNearestSafeSpot(x, z) {
+    if (clearance(x, z) >= R) return null;
+    for (let r = 0.16; r <= 4.5; r += 0.22) {
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * TWO_PI;
+        const nx = x + Math.cos(a) * r;
+        const nz = z + Math.sin(a) * r;
+        if (clearance(nx, nz) >= R) return { x: nx, z: nz };
+      }
+    }
+    for (let r = 0.16; r <= 4.5; r += 0.22) {
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * TWO_PI;
+        const nx = x + Math.cos(a) * r;
+        const nz = z + Math.sin(a) * r;
+        if (world.isWalkable(nx, nz)) return { x: nx, z: nz };
+      }
+    }
+    return hasLastSafe ? { x: lastSafeX, z: lastSafeZ } : null;
+  }
 
   // ---- collision ----------------------------------------------------------------------------------
   // physics pass: a circle against the world's clearance field (world.clearance: room to the nearest blocker, <= 0 inside
@@ -356,6 +410,7 @@ export function createTraveller({ scene, assets, world, materials }) {
     group,
     model,
     rig,
+    konoha,
     /** Named parts that were found and are animated: { leg_l: {part, pivot}, ... } */
     parts,
     /** World position (feet). Same object as group.position. */
@@ -380,7 +435,7 @@ export function createTraveller({ scene, assets, world, materials }) {
     /** Ground height (world Y) at (x,z). */
     groundAt(x, z) { return world.heightAt(x, z) || 0; },
     /** @param {{x:number,z:number}} input desired world-space move direction, length 0..1 */
-    update(dt, input) {
+    update(dt, input, extra) {
       if (!(dt > 0)) return;
       clock += dt;
       let ix = (input && input.x) || 0;
@@ -462,27 +517,36 @@ export function createTraveller({ scene, assets, world, materials }) {
       }
       yawRate += (dh / dt - yawRate) * (1 - Math.exp(-20 * dt));
 
-      // -- move with sliding collision (sub-stepped so thin obstacles cannot be skipped)
+      // -- move with sliding collision (when airborne above obstacles/rivers, glide freely over them!)
       const p = group.position;
       const ox = p.x;
       const oz = p.z;
       let moved = 0;
+      const airborneFree = isJumping && jumpY > 0.06;
       // trapezoidal step (mean of old and new velocity): the path is the same at 30, 60 or 144 Hz
       const mvx = (v0x + velocity.x) * 0.5;
       const mvz = (v0z + velocity.z) * 0.5;
       const mvl = hypot2(mvx, mvz);
       if (mvl > 1e-4 || sp0 > 1e-4) {
-        const len = mvl * dt;
-        const n = Math.max(1, Math.ceil(len / 0.03));
-        const sx = (mvx * dt) / n;
-        const sz = (mvz * dt) / n;
-        let free = true;
-        curC = NaN; // the world may have changed under us (tiles, biome fields): re-read where we stand
-        for (let i = 0; i < n; i++) if (!moveSlide(sx, sz)) free = false;
-        const mx = p.x - ox;
-        const mz = p.z - oz;
-        moved = hypot2(mx, mz);
-        if (!free) { velocity.x = mx / dt; velocity.z = mz / dt; } // keep only what the obstacle allowed
+        if (airborneFree) {
+          p.x += mvx * dt;
+          p.z += mvz * dt;
+          moved = hypot2(p.x - ox, p.z - oz);
+          curC = NaN;
+          blocked = false;
+        } else {
+          const len = mvl * dt;
+          const n = Math.max(1, Math.ceil(len / 0.03));
+          const sx = (mvx * dt) / n;
+          const sz = (mvz * dt) / n;
+          let free = true;
+          curC = NaN; // the world may have changed under us (tiles, biome fields): re-read where we stand
+          for (let i = 0; i < n; i++) if (!moveSlide(sx, sz)) free = false;
+          const mx = p.x - ox;
+          const mz = p.z - oz;
+          moved = hypot2(mx, mz);
+          if (!free) { velocity.x = mx / dt; velocity.z = mz / dt; } // keep only what the obstacle allowed
+        }
       } else { velocity.x = 0; velocity.z = 0; }
       actualSpeed = moved / dt;
       if (actualSpeed > 0.2) moveDir.set((p.x - ox) / moved, 0, (p.z - oz) / moved);
@@ -545,10 +609,153 @@ export function createTraveller({ scene, assets, world, materials }) {
       if (lanZ > lanMax) { lanZ = lanMax; lanVZ = 0; } else if (lanZ < -lanMax) { lanZ = -lanMax; lanVZ = 0; }
 
       applyPose();
+
+      // ---- Konoha jump / glide physics & living leaf-spirit update ----
+      const ex = extra || null;
+      if (ex) {
+        if (ex.gust) konoha.triggerGust();
+        if (ex.assemble) konoha.triggerAssemble();
+        if (ex.dance) konoha.triggerDance();
+        if (ex.sprout) { konoha.setForcePile(true); konoha.triggerSprout(); }
+        if (ex.jumpPressed && !isJumping) {
+          isJumping = true;
+          jumpVel = 3.85;
+          peakJumpY = 0;
+          isGliding = false;
+        }
+      }
+      if (autoGlideLeft > 0) autoGlideLeft = Math.max(0, autoGlideLeft - dt);
+      let justLanded = false;
+      let landImpact = 0;
+      if (isJumping) {
+        const prevVy = jumpVel;
+        isGliding = jumpVel < -0.1 && (!!(ex && ex.jumpHeld) || autoGlideLeft > 0);
+        const grav = jumpVel > 0 ? 10.2 : isGliding ? 2.4 : 8.0;
+        jumpY += jumpVel * dt;
+        jumpVel -= grav * dt;
+        if (isGliding) jumpVel = Math.max(-0.92, jumpVel);
+        peakJumpY = Math.max(peakJumpY, jumpY);
+        if (jumpY <= 0) {
+          // If landing on water or inside a prop after jumping over it, skip smoothly onto the nearest walkable bank
+          if (!world.isWalkable(p.x, p.z) || clearance(p.x, p.z) < R * 0.5) {
+            const safe = findNearestSafeSpot(p.x, p.z);
+            if (safe) {
+              const sdx = safe.x - p.x;
+              const sdz = safe.z - p.z;
+              const sd = hypot2(sdx, sdz) || 1;
+              if (sd < 0.36) {
+                p.x = safe.x;
+                p.z = safe.z;
+                jumpY = 0;
+                jumpVel = 0;
+                isJumping = false;
+                isGliding = false;
+                autoGlideLeft = 0;
+                justLanded = true;
+              } else {
+                // Buoyant water-skip hop toward nearest shore so player never gets stuck in a river
+                jumpY = 0.07;
+                jumpVel = 2.35;
+                velocity.x = (sdx / sd) * Math.max(1.6, C.speed * 1.4);
+                velocity.z = (sdz / sd) * Math.max(1.6, C.speed * 1.4);
+                leafTrails.ripple?.(p.x, p.z, 0.9);
+              }
+            } else {
+              jumpY = 0; jumpVel = 0; isJumping = false; isGliding = false; autoGlideLeft = 0; justLanded = true;
+            }
+          } else {
+            landImpact = Math.min(1.5, Math.max(0.35, (Math.abs(prevVy) / 4.2) * 0.75 + peakJumpY * 0.55));
+            jumpY = 0;
+            jumpVel = 0;
+            isJumping = false;
+            isGliding = false;
+            autoGlideLeft = 0;
+            justLanded = true;
+          }
+        }
+      }
+      if (actualSpeed > 0.08 || isJumping) idleTime = 0;
+      else idleTime += dt;
+      if (!isJumping && world.isWalkable(p.x, p.z) && clearance(p.x, p.z) >= R * 0.5) {
+        lastSafeX = p.x;
+        lastSafeZ = p.z;
+        hasLastSafe = true;
+      }
+
+      // Full Konoha resource loop: shed leaves down to MIN_LEAVES (16) when moving; absorb new leaves from nearby forest trees
+      const nearTree = (ex && ex.nearTree) || null;
+      lastNearTree = nearTree;
+      const minLeaves = konoha.getMinResource ? konoha.getMinResource() : 0.057;
+      if (nearTree) {
+        leafResource = Math.min(1.0, leafResource + dt * 0.34);
+      } else if (actualSpeed > 0.14) {
+        const rate = ((state.speedMul || 1) > 1.2 ? 0.036 : 0.018) * konoha.config.shedRate;
+        leafResource = Math.max(minLeaves, leafResource - rate * dt);
+      }
+
+      konoha.group.visible = group.visible;
+      konoha.group.position.set(p.x, groundY + jumpY, p.z);
+      konoha.update(dt, {
+        speed: actualSpeed,
+        walkSpeed: C.speed,
+        runSpeed: C.speed * (C.runMul ?? 1.8),
+        maxSpeed: SPD,
+        velX: velocity.x,
+        velZ: velocity.z,
+        isRunning: (state.speedMul || 1) > 1.2,
+        isJumping,
+        isGliding,
+        jumpVel,
+        justLanded,
+        landImpact,
+        jumpHeight: jumpY,
+        groundY,
+        idleTime,
+        nightMix: state.nightMix || 0,
+        nearTree,
+        resource: leafResource,
+        trails: leafTrails,
+        time: clock,
+        camPos: ex && ex.camPos,
+        sunDir: ex && ex.sunDir,
+      });
+      leafTrails.update(dt, state.nightMix || 0);
+
+      // Keep the main game's warm lantern PointLight anchored right inside Konoha's firefly swarm core
+      konoha.getCoreWorldPos(_coreWorld);
+      lanternAnchor.position.set(0, Math.max(0.06, _coreWorld.y - p.y), 0);
+    },
+    getLeafState() {
+      return {
+        resource: leafResource,
+        activeLeaves: konoha.getActiveLeafCount ? konoha.getActiveLeafCount() : Math.round(leafResource * konoha.config.leafCount),
+        maxLeaves: konoha.config.leafCount,
+        nearTree: lastNearTree,
+        isJumping,
+        isGliding,
+      };
+    },
+    setLeafResource(v) {
+      const minLeaves = konoha.getMinResource ? konoha.getMinResource() : 0.057;
+      leafResource = Math.max(minLeaves, Math.min(1.0, Number(v) || 0));
+    },
+    clearLeafTrails() {
+      leafTrails.clear();
+    },
+    triggerJumpGlide() {
+      if (!isJumping) {
+        isJumping = true;
+        jumpVel = 3.85;
+        peakJumpY = 0;
+        isGliding = false;
+      }
+      autoGlideLeft = 1.35;
     },
     /** Instantly move to world (x,z), zero velocity. Optional facing direction (dx,dz). */
     teleport(x, z, dx, dz) {
       groundY = world.heightAt(x, z) || 0;
+      jumpY = 0; jumpVel = 0; isJumping = false; isGliding = false; autoGlideLeft = 0; idleTime = 0;
+      lastSafeX = x; lastSafeZ = z; hasLastSafe = true;
       group.position.set(x, groundY, z);
       velocity.set(0, 0, 0);
       resetPose();
@@ -558,12 +765,20 @@ export function createTraveller({ scene, assets, world, materials }) {
         heading = Math.atan2(moveDir.x, moveDir.z);
       }
       applyPose();
+      konoha.group.position.set(x, groundY, z);
+      konoha.snapAssembled();
     },
     setCastShadow(v) {
       const cast = !!v;
       group.traverse((o) => { if (o.isMesh) o.castShadow = cast; });
+      konoha.setCastShadow(cast);
     },
-    dispose() { scene.remove(group); },
+    dispose() {
+      scene.remove(group);
+      scene.remove(konoha.group);
+      konoha.dispose();
+      leafTrails.dispose();
+    },
   };
   applyPose();
   return api;
