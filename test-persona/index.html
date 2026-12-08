@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>Test Persona — Konoha (Tinh Linh Lá Cây)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      background: #8ec8e8; color: #eef5f9; user-select: none;
+    }
+    #arena { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+
+    .panel {
+      position: fixed; z-index: 20;
+      background: rgba(14, 21, 28, 0.80);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      backdrop-filter: blur(10px);
+      border-radius: 14px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+    }
+
+    #info-panel {
+      top: 16px; left: 16px; width: 324px; padding: 14px 16px;
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .badge-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .badge {
+      font-size: 11px; font-weight: 700; letter-spacing: 0.4px; text-transform: uppercase;
+      padding: 3px 9px; border-radius: 999px;
+      background: rgba(136, 223, 78, 0.18); color: #b9f598;
+      border: 1px solid rgba(136, 223, 78, 0.38);
+    }
+    #p-title { font-size: 20px; font-weight: 800; color: #ffffff; line-height: 1.2; }
+    #p-tagline { font-size: 12.5px; font-weight: 600; color: #d5f0cb; }
+    #p-desc { font-size: 12px; line-height: 1.45; color: #b5c7d3; }
+
+    #resource-box {
+      display: flex; flex-direction: column; gap: 6px;
+      padding: 9px 10px; border-radius: 10px;
+      background: rgba(24, 54, 30, 0.58); border: 1px solid rgba(136, 223, 78, 0.38);
+    }
+    .res-head { display: flex; justify-content: space-between; font-size: 11.5px; font-weight: 700; color: #b9f598; }
+    .res-bar-bg { width: 100%; height: 9px; border-radius: 999px; background: rgba(255, 255, 255, 0.14); overflow: hidden; }
+    #res-bar { height: 100%; width: 100%; border-radius: 999px; transition: width 0.08s linear; }
+    .res-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+
+    .sec-label { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.6px; color: #94aab8; font-weight: 700; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 6px; }
+    button.btn {
+      cursor: pointer; border: 1px solid rgba(255, 255, 255, 0.18);
+      background: rgba(255, 255, 255, 0.09); color: #eef5f9;
+      padding: 5px 10px; border-radius: 8px; font-size: 11.5px; font-weight: 600;
+      transition: background 0.15s, border-color 0.15s, transform 0.1s;
+    }
+    button.btn:hover { background: rgba(255, 255, 255, 0.18); }
+    button.btn:active { transform: scale(0.97); }
+    button.btn.active {
+      background: rgba(136, 223, 78, 0.25); border-color: rgba(154, 240, 102, 0.85); color: #ffffff;
+    }
+
+    #help-pill {
+      top: 16px; right: 16px; padding: 9px 14px;
+      font-size: 11.5px; line-height: 1.5; color: #d6e4ee;
+    }
+    #help-pill b { color: #ffffff; }
+
+    /* Leaf Spirit Dev Config Panel */
+    #leaf-dev-panel {
+      top: 82px; right: 16px; width: 320px; max-height: calc(100vh - 104px);
+      overflow-y: auto; padding: 13px 15px; display: flex; flex-direction: column; gap: 9px;
+    }
+    .dev-title {
+      display: flex; align-items: center; justify-content: space-between;
+      font-size: 13px; font-weight: 800; color: #c7f7a3;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.12); padding-bottom: 6px;
+    }
+    .dev-row { display: flex; flex-direction: column; gap: 3px; }
+    .dev-row-head { display: flex; justify-content: space-between; font-size: 11.5px; color: #d4e3ec; }
+    .dev-row-head span.val { font-family: ui-monospace, monospace; color: #9de885; font-weight: 700; }
+    .dev-row input[type="range"] { width: 100%; accent-color: #88df4e; cursor: pointer; }
+    .dev-select {
+      width: 100%; padding: 5px 8px; border-radius: 8px;
+      background: rgba(255, 255, 255, 0.10); color: #ffffff;
+      border: 1px solid rgba(255, 255, 255, 0.2); font-size: 12px;
+    }
+    .dev-select option { background: #16202a; color: #ffffff; }
+    .color-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+    .color-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      padding: 4px 7px; border-radius: 8px; background: rgba(255, 255, 255, 0.06);
+      font-size: 11px; color: #d6e4ee;
+    }
+    .color-item input[type="color"] {
+      width: 24px; height: 20px; border: none; background: transparent; cursor: pointer; padding: 0;
+    }
+    .check-row {
+      display: flex; align-items: center; justify-content: space-between;
+      font-size: 11.5px; color: #d6e4ee; padding: 3px 0; cursor: pointer;
+    }
+
+    #status-hint {
+      position: fixed; top: 16px; left: 50%; transform: translateX(-50%); z-index: 20;
+      padding: 6px 14px; border-radius: 999px; font-size: 12px; font-weight: 700;
+      background: rgba(46, 125, 50, 0.90); color: #edffdf;
+      border: 1px solid rgba(154, 240, 102, 0.75);
+      display: none; pointer-events: none;
+    }
+    #status-hint.on { display: block; }
+  </style>
+</head>
+<body>
+  <canvas id="arena"></canvas>
+
+  <div id="status-hint"></div>
+
+  <div id="info-panel" class="panel">
+    <div class="badge-row">
+      <span class="badge">Tinh Linh Lá Cây</span>
+      <button id="btn-night" class="btn">Ngày / Đêm (N)</button>
+    </div>
+    <div>
+      <div id="p-title">Konoha</div>
+      <div id="p-tagline">...</div>
+    </div>
+    <div id="p-desc">...</div>
+
+    <div id="resource-box">
+      <div class="res-head">
+        <span>Lượng lá (chạy sẽ rụng)</span>
+        <span id="res-pct">100%</span>
+      </div>
+      <div class="res-bar-bg"><div id="res-bar"></div></div>
+      <div class="res-actions">
+        <button id="btn-refill" class="btn">Nạp đầy 100%</button>
+        <button id="btn-drain" class="btn">Thử thưa 25%</button>
+        <button id="btn-clear-trail" class="btn">Dọn lá rơi</button>
+      </div>
+    </div>
+
+    <div class="sec-label">Góc Camera</div>
+    <div class="btn-row" id="cam-presets">
+      <button class="btn active" data-cam="close">Góc gần</button>
+      <button class="btn" data-cam="game">Góc game (42°)</button>
+      <button class="btn" data-cam="low">Góc thấp (15°)</button>
+    </div>
+
+    <div class="sec-label">Thử hoạt ảnh nhanh</div>
+    <div class="btn-row">
+      <button id="btn-gust" class="btn">Gió thổi (G)</button>
+      <button id="btn-jump-glide" class="btn">Nhảy & Lướt dù</button>
+      <button id="btn-pile-quick" class="btn">Xếp đống lá</button>
+      <button id="btn-assemble-quick" class="btn">Hợp thể lại (H)</button>
+      <button id="btn-dance" class="btn">Lốc xoáy lá (J)</button>
+      <button id="btn-sprout" class="btn">Mầm tò mò (K)</button>
+    </div>
+  </div>
+
+  <div id="help-pill" class="panel">
+    <b>WASD / Mũi tên</b>: Di chuyển &nbsp;·&nbsp; <b>Shift</b>: Chạy nhanh &nbsp;·&nbsp; <b>Space</b>: Nhảy · <b>Giữ Space (khi rơi)</b>: Lướt dù lá<br/>
+    <b>G</b>: Gió thổi &nbsp;·&nbsp; <b>H</b>: Hợp thể lại &nbsp;·&nbsp; <b>J</b>: Lốc xoáy &nbsp;·&nbsp; <b>K</b>: Mầm cây &nbsp;·&nbsp; <b>N</b>: Ngày/Đêm &nbsp;·&nbsp; <b>Kéo chuột / Cuộn</b>: Xoay & Zoom
+  </div>
+
+  <div id="leaf-dev-panel" class="panel">
+    <div class="dev-title">
+      <span>Dev Config — Lá Cây (Render)</span>
+      <button id="btn-leaf-reset" class="btn" style="padding:3px 8px;font-size:11px">Mặc định</button>
+    </div>
+
+    <div class="dev-row">
+      <div class="dev-row-head"><span>Bảng màu cây (BASE_PALETTES)</span></div>
+      <select id="leaf-palette-select" class="dev-select"></select>
+    </div>
+
+    <label class="check-row">
+      <span>Tự hút lá & nhuộm màu từ cây gần đó</span>
+      <input id="leaf-auto-absorb" type="checkbox" checked />
+    </label>
+
+    <div class="color-grid">
+      <label class="color-item"><span>Sáng</span><input id="col-light" type="color" /></label>
+      <label class="color-item"><span>Giữa</span><input id="col-mid" type="color" /></label>
+      <label class="color-item"><span>Tối</span><input id="col-shadow" type="color" /></label>
+    </div>
+
+    <div id="leaf-sliders"></div>
+  </div>
+
+  <script type="module" src="./main.js"></script>
+</body>
+</html>

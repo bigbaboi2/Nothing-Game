@@ -9,7 +9,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "verify:visual": "node tools/verify-paper.mjs"
+    "verify:visual": "node tools/verify-paper.mjs",
+    "test:persona": "vite --config test-persona/vite.config.js"
   },
   "dependencies": {
     "three": "^0.187.0"

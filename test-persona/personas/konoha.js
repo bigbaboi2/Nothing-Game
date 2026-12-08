@@ -1,0 +1,2363 @@
+import * as THREE from 'three';
+import { BASE_PALETTES, PALETTE_KEYS } from '../../src/watercolor/palettes.js';
+
+const MAX_LEAVES = 420;
+const MIN_LEAVES = 16;
+const WAKE_COUNT = 10;
+const WISP_COUNT = 4;
+const WISP_SEGS = 22;
+
+// Atlas layout: 4 columns x 2 rows of 256px tiles (1024x512). Shared with shared/trails.js.
+export const LEAF_ATLAS_COLS = 4;
+export const LEAF_ATLAS_ROWS = 2;
+export const LEAF_TILE_COUNT = LEAF_ATLAS_COLS * LEAF_ATLAS_ROWS;
+
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a |= 0;
+    a = (a + 1831565813) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * 1024x512 (4x2) Botanical Watercolor Leaf Atlas. Channel encoding (unchanged contract):
+ *   R = brush luminance, G = paper tooth, B = vein/outline mask (1 = clean paper), A = soft silhouette.
+ * Tiles: 0 oak/beech | 1 maple | 2 birch/willow | 3 heart blossom
+ *        4 ginkgo fan | 5 aspen round with drip tip | 6 slender lance | 7 trilobed ivy
+ * The silhouette alpha is blurred (soft pigment edge) and the shaders resolve it with
+ * smoothstep + alpha-to-coverage instead of a hard discard, which removes the jagged "cut-out" look.
+ */
+export function makeBotanicalLeafAtlas() {
+  const tile = 256;
+  const W = tile * LEAF_ATLAS_COLS;
+  const H = tile * LEAF_ATLAS_ROWS;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.clearRect(0, 0, W, H);
+  const rnd = mulberry32(7741);
+
+  function drawVein(x0, y0, cx, cy, x1, y1, width, alpha = 0.72) {
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.quadraticCurveTo(cx, cy, x1, y1);
+    ctx.lineWidth = width;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = `rgba(115, 228, 120, ${alpha})`;
+    ctx.stroke();
+  }
+
+  // Organic wobble so no two edges are mathematically perfect
+  const wob = (amp = 1) => (rnd() - 0.5) * 2 * amp;
+
+  function fillLeaf(grad, lineW = 3.2, edgeA = 0.55) {
+    ctx.fillStyle = grad;
+    ctx.fill();
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = lineW;
+    ctx.strokeStyle = `rgba(140, 140, 140, ${edgeA})`;
+    ctx.stroke();
+  }
+
+  function toothedOutline(teeth, x0, span, envAmp, power, toothDepth, tipX, baseX) {
+    ctx.beginPath();
+    ctx.moveTo(baseX, 0);
+    for (let i = 0; i <= teeth; i++) {
+      const t = i / teeth;
+      const x = x0 + t * span;
+      const env = Math.sin(Math.PI * Math.pow(t, power)) * envAmp * (1 + wob(0.05));
+      if (i > 0 && i < teeth) {
+        ctx.quadraticCurveTo(x - toothDepth * 1.1, -env * 0.84, x - toothDepth * 0.4, -env * 0.9);
+        ctx.lineTo(x, -env * 1.03);
+      } else ctx.lineTo(x, -env);
+    }
+    ctx.lineTo(tipX, 0);
+    for (let i = teeth; i >= 0; i--) {
+      const t = i / teeth;
+      const x = x0 + t * span;
+      const env = Math.sin(Math.PI * Math.pow(t, power)) * envAmp * (1 + wob(0.05));
+      if (i > 0 && i < teeth) {
+        ctx.lineTo(x, env * 1.03);
+        ctx.quadraticCurveTo(x - toothDepth * 0.4, env * 0.9, x - toothDepth * 1.1, env * 0.84);
+      } else ctx.lineTo(x, env);
+    }
+    ctx.closePath();
+  }
+
+  function smoothPoly(pts) {
+    ctx.beginPath();
+    const n = pts.length;
+    const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    const m0 = mid(pts[n - 1], pts[0]);
+    ctx.moveTo(m0[0], m0[1]);
+    for (let i = 0; i < n; i++) {
+      const c = pts[i];
+      const m = mid(c, pts[(i + 1) % n]);
+      ctx.quadraticCurveTo(c[0], c[1], m[0], m[1]);
+    }
+    ctx.closePath();
+  }
+
+  function paintTile(col, row, kind) {
+    const ox = col * tile;
+    const oy = row * tile;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(ox + 2, oy + 2, tile - 4, tile - 4);
+    ctx.clip();
+    ctx.translate(ox + tile * 0.5, oy + tile * 0.5);
+    // Each tile gets a faint lean so the species do not all sit perfectly axis aligned
+    ctx.rotate(wob(0.035));
+
+    if (kind === 0) {
+      toothedOutline(7, -88, 182, 68, 0.85, 10, 106, -98);
+      const grad = ctx.createLinearGradient(-92, -40, 104, 40);
+      grad.addColorStop(0, 'rgba(176, 176, 176, 1)');
+      grad.addColorStop(0.5, 'rgba(255, 255, 255, 1)');
+      grad.addColorStop(1, 'rgba(204, 204, 204, 1)');
+      fillLeaf(grad, 3.4, 0.52);
+      drawVein(-114, 2, -100, 0, 96, 0, 4.2, 0.82);
+      for (let i = 0; i < 6; i++) {
+        const vx = -62 + i * 26;
+        const len = (1 - Math.abs(i - 2.3) * 0.2) * 52;
+        for (const side of [-1, 1]) {
+          drawVein(vx, 0, vx + 14, side * len * 0.55, vx + 24, side * len * 0.92, 2.1, 0.68);
+          drawVein(vx + 12, side * len * 0.45, vx + 20, side * len * 0.55, vx + 26, side * len * 0.68, 1.1, 0.42);
+        }
+      }
+    } else if (kind === 1) {
+      const pts = [
+        [-84, 0], [-64, -14], [-72, -48], [-44, -40], [-36, -78],
+        [-12, -52], [4, -96], [20, -48], [52, -74], [46, -34],
+        [98, 0],
+        [46, 34], [52, 74], [20, 48], [4, 96],
+        [-12, 52], [-36, 78], [-44, 40], [-72, 48], [-64, 14],
+      ].map(([x, y]) => [x + wob(2), y + wob(2)]);
+      smoothPoly(pts);
+      const grad = ctx.createRadialGradient(-10, 0, 12, 0, 0, 102);
+      grad.addColorStop(0, 'rgba(255, 255, 255, 1)');
+      grad.addColorStop(0.65, 'rgba(224, 224, 224, 1)');
+      grad.addColorStop(1, 'rgba(180, 180, 180, 1)');
+      fillLeaf(grad, 3.2, 0.5);
+      drawVein(-114, 0, -96, 0, -68, 0, 4.4, 0.85);
+      for (const [tx, ty] of [[92, 0], [2, -88], [2, 88], [-64, -44], [-64, 44]]) {
+        drawVein(-68, 0, tx * 0.45, ty * 0.55, tx, ty, 2.8, 0.75);
+      }
+      for (const side of [-1, 1]) {
+        drawVein(-12, 0, 18, side * 14, 38, side * 24, 1.6, 0.5);
+        drawVein(20, 0, 44, side * 10, 62, side * 18, 1.3, 0.42);
+      }
+    } else if (kind === 2) {
+      toothedOutline(11, -96, 198, 44, 0.78, 6, 112, -104);
+      const grad = ctx.createLinearGradient(-102, 0, 110, 0);
+      grad.addColorStop(0, 'rgba(172, 172, 172, 1)');
+      grad.addColorStop(0.45, 'rgba(255, 255, 255, 1)');
+      grad.addColorStop(1, 'rgba(198, 198, 198, 1)');
+      fillLeaf(grad, 3.0, 0.5);
+      drawVein(-116, 0, 0, -2, 102, 0, 3.8, 0.84);
+      for (let i = 0; i < 8; i++) {
+        const vx = -72 + i * 21;
+        const len = (1 - Math.abs(i - 3.2) * 0.16) * 34;
+        for (const side of [-1, 1]) drawVein(vx, 0, vx + 10, side * len * 0.5, vx + 20, side * len * 0.88, 1.6, 0.58);
+      }
+    } else if (kind === 3) {
+      ctx.beginPath();
+      ctx.moveTo(-88, 0);
+      ctx.bezierCurveTo(-66, -68, -4, -76, 52, -52);
+      ctx.bezierCurveTo(78, -40, 96, -20, 102, -8);
+      ctx.lineTo(86, 0);
+      ctx.lineTo(102, 8);
+      ctx.bezierCurveTo(96, 20, 78, 40, 52, 52);
+      ctx.bezierCurveTo(-4, 76, -66, 68, -88, 0);
+      ctx.closePath();
+      const grad = ctx.createLinearGradient(-84, -36, 98, 36);
+      grad.addColorStop(0, 'rgba(184, 184, 184, 1)');
+      grad.addColorStop(0.55, 'rgba(255, 255, 255, 1)');
+      grad.addColorStop(1, 'rgba(212, 212, 212, 1)');
+      fillLeaf(grad, 3.2, 0.5);
+      drawVein(-108, 0, -60, 0, 84, 0, 4.0, 0.82);
+      for (let i = 0; i < 5; i++) {
+        const vx = -54 + i * 27;
+        const len = (1 - Math.abs(i - 2) * 0.18) * 52;
+        for (const side of [-1, 1]) drawVein(vx, 0, vx + 16, side * len * 0.6, vx + 30, side * len * 0.9, 2.0, 0.62);
+      }
+    } else if (kind === 4) {
+      // Ginkgo fan with a tiny central notch and scalloped rim
+      ctx.beginPath();
+      ctx.moveTo(-108, 0);
+      const steps = 46;
+      const fan = [];
+      for (let i = 0; i <= steps; i++) {
+        const a = -0.98 + (1.96 * i) / steps;
+        let r = 172 + Math.sin(a * 15) * 5;
+        if (Math.abs(a) < 0.09) r -= 22 * (1 - Math.abs(a) / 0.09);
+        fan.push([-100 + Math.cos(a) * r * 0.95, Math.sin(a) * r * 0.5]);
+      }
+      for (const [x, y] of fan) ctx.lineTo(x, y);
+      ctx.closePath();
+      const grad = ctx.createRadialGradient(-96, 0, 10, -20, 0, 150);
+      grad.addColorStop(0, 'rgba(190, 190, 190, 1)');
+      grad.addColorStop(0.5, 'rgba(255, 255, 255, 1)');
+      grad.addColorStop(1, 'rgba(214, 214, 214, 1)');
+      fillLeaf(grad, 3.0, 0.5);
+      drawVein(-116, 0, -104, 0, -92, 0, 3.6, 0.8);
+      for (let i = 0; i <= 12; i++) {
+        const a = -0.9 + (1.8 * i) / 12;
+        drawVein(-96, 0, -96 + Math.cos(a) * 70, Math.sin(a) * 36, -100 + Math.cos(a) * 150, Math.sin(a) * 76, 1.3, 0.56);
+      }
+    } else if (kind === 5) {
+      // Aspen / poplar: broad round body ending in a soft drip tip
+      ctx.beginPath();
+      ctx.moveTo(-92, 0);
+      ctx.bezierCurveTo(-84, -58, -26, -84, 36, -62);
+      ctx.bezierCurveTo(74, -48, 94, -20, 114, 0);
+      ctx.bezierCurveTo(94, 20, 74, 48, 36, 62);
+      ctx.bezierCurveTo(-26, 84, -84, 58, -92, 0);
+      ctx.closePath();
+      const grad = ctx.createLinearGradient(-90, -50, 100, 50);
+      grad.addColorStop(0, 'rgba(180, 180, 180, 1)');
+      grad.addColorStop(0.5, 'rgba(255, 255, 255, 1)');
+      grad.addColorStop(1, 'rgba(206, 206, 206, 1)');
+      fillLeaf(grad, 3.0, 0.5);
+      drawVein(-112, 0, -50, 0, 100, 0, 3.8, 0.82);
+      for (let i = 0; i < 6; i++) {
+        const vx = -68 + i * 26;
+        const len = Math.sin(((i + 0.6) / 6.4) * Math.PI) * 54 + 6;
+        for (const side of [-1, 1]) drawVein(vx, 0, vx + 14, side * len * 0.55, vx + 30, side * len * 0.95, 1.8, 0.6);
+      }
+    } else if (kind === 6) {
+      // Slender lance (willow / bamboo)
+      ctx.beginPath();
+      ctx.moveTo(-108, 0);
+      ctx.bezierCurveTo(-70, -34, 20, -36, 112, -1);
+      ctx.lineTo(114, 0);
+      ctx.lineTo(112, 1);
+      ctx.bezierCurveTo(20, 36, -70, 34, -108, 0);
+      ctx.closePath();
+      const grad = ctx.createLinearGradient(-100, 0, 108, 0);
+      grad.addColorStop(0, 'rgba(176, 176, 176, 1)');
+      grad.addColorStop(0.5, 'rgba(255, 255, 255, 1)');
+      grad.addColorStop(1, 'rgba(204, 204, 204, 1)');
+      fillLeaf(grad, 2.8, 0.5);
+      drawVein(-118, 0, 0, 0, 106, 0, 3.4, 0.82);
+      for (let i = 0; i < 9; i++) {
+        const vx = -80 + i * 20;
+        const len = Math.sin(((i + 0.7) / 9.6) * Math.PI) * 24;
+        for (const side of [-1, 1]) drawVein(vx, 0, vx + 8, side * len * 0.5, vx + 18, side * len * 0.9, 1.2, 0.5);
+      }
+    } else {
+      // Trilobed ivy
+      const pts = [
+        [-90, 0], [-70, -28], [-52, -56], [-30, -80], [-4, -84], [8, -58], [24, -36],
+        [56, -22], [104, 0], [56, 22], [24, 36], [8, 58], [-4, 84], [-30, 80], [-52, 56], [-70, 28],
+      ].map(([x, y]) => [x + wob(2), y + wob(2)]);
+      smoothPoly(pts);
+      const grad = ctx.createRadialGradient(-30, 0, 10, 0, 0, 110);
+      grad.addColorStop(0, 'rgba(255, 255, 255, 1)');
+      grad.addColorStop(0.7, 'rgba(222, 222, 222, 1)');
+      grad.addColorStop(1, 'rgba(182, 182, 182, 1)');
+      fillLeaf(grad, 3.0, 0.5);
+      drawVein(-114, 0, -96, 0, -66, 0, 4.0, 0.84);
+      for (const [tx, ty] of [[98, 0], [-14, -78], [-14, 78]]) drawVein(-68, 0, tx * 0.4, ty * 0.5, tx, ty, 2.6, 0.72);
+      for (const side of [-1, 1]) {
+        drawVein(0, 0, 14, side * 12, 28, side * 18, 1.3, 0.46);
+        drawVein(-40, side * 30, -30, side * 52, -20, side * 66, 1.2, 0.44);
+      }
+    }
+    ctx.restore();
+  }
+
+  for (let i = 0; i < LEAF_TILE_COUNT; i++) paintTile(i % LEAF_ATLAS_COLS, Math.floor(i / LEAF_ATLAS_COLS), i);
+
+  const img = ctx.getImageData(0, 0, W, H);
+  const d = img.data;
+  const n = W * H;
+
+  // Encode paper tooth / vein channels (same contract as before)
+  const alpha0 = new Float32Array(n);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const p = y * W + x;
+      const idx = p * 4;
+      alpha0[p] = d[idx + 3] / 255;
+      if (d[idx + 3] === 0) continue;
+      const g1 = Math.sin(x * 0.38 + y * 0.27) * Math.cos(x * 0.18 - y * 0.44);
+      const g2 = Math.sin(x * 1.05 - y * 0.77);
+      const paperG = 128 + (g1 * 0.62 + g2 * 0.38) * 78;
+      const veinBoost = Math.max(0, d[idx + 1] - d[idx]) * 0.55;
+      d[idx + 1] = Math.max(0, Math.min(255, Math.round(paperG + veinBoost)));
+      const veinMask = Math.max(0, 220 - d[idx]) * 0.65;
+      d[idx + 2] = Math.max(0, Math.min(255, Math.round(255 - veinMask)));
+    }
+  }
+
+  // Soft pigment edge: separable box blur on alpha only (2 passes ~ gaussian, radius 2px)
+  let src = alpha0;
+  let tmp = new Float32Array(n);
+  const R = 2;
+  const inv = 1 / (2 * R + 1);
+  for (let pass = 0; pass < 2; pass++) {
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        let s = 0;
+        for (let k = -R; k <= R; k++) {
+          const xx = Math.min(W - 1, Math.max(0, x + k));
+          s += src[y * W + xx];
+        }
+        tmp[y * W + x] = s * inv;
+      }
+    }
+    const out = src === alpha0 ? new Float32Array(n) : src;
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        let s = 0;
+        for (let k = -R; k <= R; k++) {
+          const yy = Math.min(H - 1, Math.max(0, y + k));
+          s += tmp[yy * W + x];
+        }
+        out[y * W + x] = s * inv;
+      }
+    }
+    src = out;
+  }
+  for (let p = 0; p < n; p++) {
+    const idx = p * 4;
+    if (alpha0[p] === 0) {
+      // Fringe pixels created by the blur: slightly darker pigment pooling at the rim
+      d[idx] = 150;
+      d[idx + 1] = 128;
+      d[idx + 2] = 205;
+    }
+    d[idx + 3] = Math.round(Math.min(1, src[p]) * 255);
+  }
+  ctx.putImageData(img, 0, 0);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = true;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** Leaf quad with a gentle cupped curvature (more segments so the animated curl bends smoothly). */
+export function makeCurvedLeafGeometry() {
+  const geo = new THREE.PlaneGeometry(0.22, 0.18, 4, 3);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const nx = x / 0.11;
+    const ny = y / 0.09;
+    pos.setZ(i, ny * ny * 0.017 - nx * nx * 0.012);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+const LEAF_SPIRIT_VERT = /* glsl */ `
+  attribute vec4 aLeafOrbit;   // x: baseAz, y: vParam (0..1), z: radialJitter, w: phase
+  attribute vec4 aLeafProps;   // x: microJitter, y: spinSpeed, z: scatterRadius, w: scatterAngle
+  attribute vec4 aLeafStyle;   // x: atlasTile, y: isSwirl, z: tint (-1..1), w: warmth (0..1)
+  attribute vec4 aLeafPile;    // x: pileRNorm, y: pileAngle, z: pileLayerDepth, w: settleOrder
+  attribute vec4 aLeafMeta;    // x: role (0..3), y: wakeT (0..1), z: orbitTilt, w: sizeSeed (0..1)
+  attribute float aLeafIdx;
+  attribute vec3 aColLight;
+  attribute vec3 aColMid;
+  attribute vec3 aColShadow;
+
+  uniform float uSwirlPhase;
+  uniform float uFlutterPhase;
+  uniform float uAssemble;
+  uniform float uIdlePile;
+  uniform float uPileHeight;
+  uniform float uIdleStir;
+  uniform float uGust;
+  uniform float uActiveCount;   // continuous: leaves fade in/out instead of popping
+  uniform float uLeafScale;
+  uniform float uLeafSizeMin;
+  uniform float uLeafSizeMax;
+  uniform float uHollowness;
+  uniform float uAmorphAmp;
+  uniform float uSpeedNorm;
+  uniform vec2 uVelXZ;
+  uniform vec2 uTurnBank;
+  uniform vec2 uGustDir;
+  uniform float uMassScale;
+  uniform float uSquash;
+  uniform float uTakeoff;
+  uniform float uJumpDive;
+  uniform float uGlideOpen;
+  uniform float uLandSpill;
+  uniform float uDance;         // 0..1 whirlwind column amount
+  uniform float uDancePhase;
+  uniform vec2 uAtlasGrid;
+  uniform vec3 uWakePts[10];
+
+  varying vec2 vAtlasUv;
+  varying vec3 vNormalW;
+  varying vec3 vWorldPos;
+  varying vec3 vColLight;
+  varying vec3 vColMid;
+  varying vec3 vColShadow;
+  varying float vPhase;
+  varying float vHeightNorm;
+  varying float vTint;
+  varying float vWarm;
+  varying float vCoreDepth;
+
+  mat3 rotY(float a) {
+    float c = cos(a), s = sin(a);
+    return mat3(c, 0.0, s, 0.0, 1.0, 0.0, -s, 0.0, c);
+  }
+  mat3 rotX(float a) {
+    float c = cos(a), s = sin(a);
+    return mat3(1.0, 0.0, 0.0, 0.0, c, -s, 0.0, s, c);
+  }
+  mat3 rotZ(float a) {
+    float c = cos(a), s = sin(a);
+    return mat3(c, -s, 0.0, s, c, 0.0, 0.0, 0.0, 1.0);
+  }
+
+  float tileAreaComp(float t) {
+    if (t > 5.5 && t < 6.5) return 1.32;
+    if (t > 1.5 && t < 2.5) return 1.12;
+    if (t > 6.5) return 1.06;
+    return 1.0;
+  }
+
+  vec3 getWakePt(int idx) {
+    if (idx <= 0) return uWakePts[0];
+    if (idx == 1) return uWakePts[1];
+    if (idx == 2) return uWakePts[2];
+    if (idx == 3) return uWakePts[3];
+    if (idx == 4) return uWakePts[4];
+    if (idx == 5) return uWakePts[5];
+    if (idx == 6) return uWakePts[6];
+    if (idx == 7) return uWakePts[7];
+    if (idx == 8) return uWakePts[8];
+    return uWakePts[9];
+  }
+
+  vec3 sampleWake(float t) {
+    float f = clamp(t, 0.0, 1.0) * 9.0;
+    int i0 = int(floor(f));
+    int i1 = min(9, i0 + 1);
+    int im1 = max(0, i0 - 1);
+    int i2 = min(9, i1 + 1);
+    float u = f - float(i0);
+    float u2 = u * u;
+    float u3 = u2 * u;
+    vec3 p0 = getWakePt(im1);
+    vec3 p1 = getWakePt(i0);
+    vec3 p2 = getWakePt(i1);
+    vec3 p3 = getWakePt(i2);
+    return 0.5 * (
+      (2.0 * p1) +
+      (-p0 + p2) * u +
+      (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * u2 +
+      (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * u3
+    );
+  }
+
+  vec3 sampleWakeTangent(float t) {
+    float eps = 0.07;
+    vec3 a = sampleWake(max(0.0, t - eps));
+    vec3 b = sampleWake(min(1.0, t + eps));
+    // Direction of flight points from tail (higher t) toward head (lower t)
+    vec3 d = a - b;
+    vec3 dSoft = vec3(d.x, d.y * 0.42, d.z);
+    float dl = length(dSoft);
+    float hLen = length(d.xz);
+    vec3 velDir = normalize(vec3(uVelXZ.x, 0.0, uVelXZ.y) + vec3(0.0, 0.0, 0.001));
+    float trust = smoothstep(0.018, 0.11, hLen);
+    vec3 safeD = dl > 0.0005 ? (dSoft / dl) : velDir;
+    if (dot(safeD, velDir) < -0.35) safeD = velDir;
+    return normalize(mix(velDir, safeD, trust));
+  }
+
+  void main() {
+    vColLight = aColLight;
+    vColMid = aColMid;
+    vColShadow = aColShadow;
+    vPhase = aLeafOrbit.w;
+    vTint = aLeafStyle.z;
+    vWarm = aLeafStyle.w;
+
+    float tileIdx = floor(aLeafStyle.x + 0.5);
+    float colIdx = mod(tileIdx, uAtlasGrid.x);
+    float rowIdx = floor(tileIdx / uAtlasGrid.x);
+    vec2 padUv = mix(vec2(0.015), vec2(0.985), uv);
+    vAtlasUv = vec2((colIdx + padUv.x) / uAtlasGrid.x, ((uAtlasGrid.y - 1.0 - rowIdx) + padUv.y) / uAtlasGrid.y);
+
+    float present = clamp(uActiveCount - aLeafIdx, 0.0, 1.0);
+    if (present <= 0.0) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      return;
+    }
+
+    // Spawn coalesce ease
+    float delay = fract(aLeafOrbit.w * 1.73) * 0.42;
+    float prog = clamp((uAssemble - delay) / max(0.05, 1.0 - delay), 0.0, 1.0);
+    float ease = prog * prog * (3.0 - 2.0 * prog);
+
+    float isSwirl = aLeafStyle.y;
+    float role = aLeafMeta.x;
+    float wakeT = aLeafMeta.y;
+    float orbitTilt = aLeafMeta.z;
+    float sizeSeed = aLeafMeta.w;
+
+    // Staggered descent from hover to pile (top/outer layers flutter longer)
+    float leafPileRaw = clamp((uIdlePile * 1.42 - aLeafPile.w * 0.42), 0.0, 1.0);
+    float pileEase = leafPileRaw * leafPileRaw * (3.0 - 2.0 * leafPileRaw);
+
+    float v = aLeafOrbit.y;
+    vHeightNorm = mix(clamp(1.0 - wakeT * 0.72 + (v - 0.5) * 0.35, 0.0, 1.0), 1.0 - aLeafPile.x * 0.85, pileEase);
+
+    // 1. Airborne Hybrid Leaf Spirit + Curved Spline Wake
+    vec3 spinePt = sampleWake(wakeT);
+    vec3 fwd = sampleWakeTangent(wakeT);
+    vec3 upRef = vec3(0.0, 1.0, 0.0);
+    vec3 right = cross(upRef, fwd);
+    float rLen = length(right);
+    right = rLen > 0.01 ? (right / rLen) : vec3(1.0, 0.0, 0.0);
+    vec3 localUp = normalize(cross(fwd, right));
+    float headDiveMask = 1.0 - smoothstep(0.04, 0.42, wakeT);
+    float diveAng = uJumpDive * headDiveMask * 0.58;
+    if (abs(diveAng) > 0.001) {
+      float dc = cos(diveAng), ds = sin(diveAng);
+      vec3 newFwd = normalize(fwd * dc - localUp * ds);
+      localUp = normalize(localUp * dc + fwd * ds);
+      fwd = newFwd;
+    }
+
+    // Single bounded angle (no time-diverging spin or mode jump on start/stop)
+    float driftDir = fract(vPhase * 11.3) > 0.5 ? 1.0 : -1.0;
+    float gentleSway = sin(uSwirlPhase * (0.55 + 0.35 * aLeafProps.y) * driftDir + vPhase * 6.2831) * (0.42 + 0.26 * uSpeedNorm);
+    float streamAng = aLeafOrbit.x + gentleSway - wakeT * (1.3 + 2.2 * uSpeedNorm);
+    float tA = uFlutterPhase * mix(0.82, 1.24, isSwirl) + vPhase * 6.2831;
+
+    float turbR = (sin(tA + wakeT * 4.5 + streamAng * 2.0) * 0.042 + cos(uFlutterPhase * 0.65 - streamAng * 2.2) * 0.026) * uAmorphAmp;
+    float turbY = (sin(uFlutterPhase * 1.05 + streamAng * 2.0 + vPhase * 4.0) * 0.030) * uAmorphAmp;
+    float gw = uGust * (0.45 + 0.55 * sin(streamAng * 2.0 - uFlutterPhase * 3.1 + wakeT * 5.0));
+
+    // Unified filled 3D volumetric head + smooth streamline transition inside (fwd, right, localUp)
+    float bodyEnv = sin(3.14159265 * pow(clamp(wakeT * 0.88 + 0.08, 0.04, 0.98), 0.58));
+    float volR = pow(fract(vPhase * 7.13 + aLeafOrbit.y * 0.37), 0.55);
+    vec3 spiritPos = spinePt;
+
+    if (role < 0.5) {
+      // Role 0: Filled 3D Volumetric Round Head (no hollow pipe!)
+      float elev = (v - 0.5) * 2.0;
+      float latR = sqrt(max(0.06, 1.0 - elev * elev));
+      float rad3D = (0.04 + 0.27 * volR) * uHollowness * uMassScale;
+      rad3D *= mix(1.0, 1.38, uGlideOpen);
+      float bAng = streamAng + orbitTilt * 0.6;
+      vec3 offset = right * (cos(bAng) * latR * rad3D)
+        + localUp * (elev * rad3D * mix(0.95, 0.45, uGlideOpen) + 0.08 * uMassScale * uSquash)
+        + fwd * (sin(bAng) * latR * rad3D * 1.15);
+      spiritPos = spinePt + offset;
+      vCoreDepth = clamp(0.18 + 0.82 * volR, 0.0, 1.0);
+    } else if (role < 1.5) {
+      // Role 1: Volumetric Mid-Body - fills core-to-shoulder transition smoothly into wake
+      float midVol = 0.28 + 0.72 * volR;
+      float mR = (0.04 + (0.26 * bodyEnv + abs(aLeafOrbit.z) * 0.05) * midVol) * uHollowness * uMassScale;
+      mR *= mix(1.0, 1.56, uGlideOpen);
+      float mAng = streamAng - wakeT * (0.9 + 1.1 * uSpeedNorm);
+      vec3 offset = right * (cos(mAng) * mR)
+        + localUp * (sin(mAng) * mR * mix(0.88, 0.44, uGlideOpen) + 0.04 * (1.0 - wakeT) * uMassScale);
+      spiritPos = spinePt + offset;
+      vCoreDepth = clamp(0.28 + 0.72 * midVol, 0.0, 1.0);
+    } else if (role < 2.5) {
+      // Role 2: Trailing Ribbon Wake - leaves flowing smoothly along curved flight path
+      float taper = 1.0 - 0.62 * pow(wakeT, 0.88);
+      float wR = (0.07 + 0.18 * taper + abs(aLeafOrbit.z) * 0.06) * uHollowness * uMassScale;
+      wR *= mix(1.0, 1.68, uGlideOpen);
+      float ribbonAng = streamAng - wakeT * (1.8 + 2.8 * uSpeedNorm);
+      float flutterWave = sin(uFlutterPhase * 2.0 - wakeT * 5.8 + vPhase * 5.0) * (0.032 + 0.085 * wakeT) * uAmorphAmp;
+      vec3 offset = right * (cos(ribbonAng) * wR + flutterWave)
+        + localUp * (sin(ribbonAng) * wR * mix(0.66, 0.36, uGlideOpen) + cos(uFlutterPhase * 1.65 - wakeT * 4.8 + vPhase * 3.0) * 0.028 * wakeT);
+      vec3 glideCanopy = uWakePts[0] + vec3(cos(ribbonAng) * (0.38 + wakeT * 0.36) * uMassScale, 0.14 + (1.0 - wakeT) * 0.16, sin(ribbonAng) * (0.38 + wakeT * 0.36) * uMassScale);
+      spiritPos = mix(spinePt + offset, glideCanopy, uGlideOpen * 0.78);
+      vCoreDepth = clamp(0.65 + 0.35 * wakeT, 0.0, 1.0);
+    } else {
+      // Role 3: Loose Airy Edge Leaves - buoyant outer leaves catching gentle currents
+      float sR = (0.23 + 0.15 * bodyEnv + abs(aLeafOrbit.z) * 0.09) * uHollowness * uMassScale;
+      sR *= mix(1.0, 1.72, uGlideOpen);
+      float sAng = streamAng + sin(uFlutterPhase * 0.7 + vPhase * 8.0) * 0.45;
+      vec3 offset = right * (cos(sAng) * sR) + localUp * (sin(sAng) * sR * 0.65 + sin(tA) * 0.06);
+      spiritPos = spinePt + offset;
+      vCoreDepth = 1.0;
+    }
+
+    // Spawn coalesce swirl only during assemble (ease < 1)
+    if (ease < 0.999) {
+      float coAng = (1.0 - ease) * 3.8;
+      float ca = cos(coAng), sa = sin(coAng);
+      vec2 rel = spiritPos.xz - uWakePts[0].xz;
+      spiritPos.xz = uWakePts[0].xz + vec2(rel.x * ca - rel.y * sa, rel.x * sa + rel.y * ca);
+    }
+
+    // Add gentle breeze turbulence, turn banking, gust ripple, and buoyant takeoff lift (zero spin)
+    vec2 radialDir = normalize(spiritPos.xz - uWakePts[0].xz + vec2(cos(streamAng), sin(streamAng)) * 0.05);
+    spiritPos.xz += radialDir * turbR + uTurnBank * (0.08 + 0.18 * wakeT) + uGustDir * gw * (0.05 + 0.14 * wakeT) + uVelXZ * (uTakeoff * 0.12);
+    spiritPos.y += turbY + gw * (0.04 + 0.12 * v) + uTakeoff * (0.11 + 0.07 * (1.0 - aLeafPile.w)) * (1.0 - wakeT * 0.85);
+
+    // Ground-contact-only Landing Spill: ONLY leaves close to the ground flatten & scatter outward
+    float preY = spiritPos.y;
+    float groundTouch = 1.0 - smoothstep(0.05, 0.34, preY);
+    float spillAmt = uLandSpill * groundTouch * (0.65 + 0.35 * fract(vPhase * 5.7));
+    vec2 spillDir = normalize(radialDir + uVelXZ * 0.40 + vec2(cos(aLeafPile.y), sin(aLeafPile.y)) * 0.35);
+    spiritPos.xz += spillDir * spillAmt * (0.48 + 0.32 * abs(aLeafOrbit.z));
+    spiritPos.y = mix(spiritPos.y, 0.024 + fract(vPhase * 3.13) * 0.065, clamp(spillAmt * 0.95, 0.0, 0.95));
+
+    // 2. Dense Gravity-Settled Multi-Lobe Idle Leaf Mound
+    float pr = aLeafPile.x;
+    float pa = aLeafPile.y;
+    float layerDepth = aLeafPile.z;
+    float lobe = 1.0 + 0.11 * sin(pa * 3.0 + 0.7) + 0.07 * cos(pa * 5.0 - 1.2) + 0.04 * sin(pa * 2.0 + 2.1);
+    float maxR = 0.50 * uMassScale;
+    float rBase = (0.02 + pow(pr, 0.92) * maxR * lobe) * mix(0.84, 1.02, layerDepth);
+    float moundH = uPileHeight * 0.84 * uMassScale * (0.94 + 0.10 * lobe);
+    float cBell = cos(1.5707963 * clamp(pr, 0.0, 1.0));
+    float ySurf = 0.015 + cBell * cBell * moundH;
+    float pileY = max(0.015, mix(0.015, ySurf, mix(0.30, 1.0, layerDepth)));
+    float rustle = (sin(uFlutterPhase * 1.05 + vPhase * 9.0) * 0.005 + uGust * 0.028 * (1.0 - pr * 0.4)) * layerDepth;
+    vec3 pilePos = vec3(cos(pa) * rBase, pileY + rustle, sin(pa) * rBase);
+    pilePos.xz += uGustDir * uGust * 0.035 * (1.0 - pr);
+
+    // Very subtle occasional stir on just ~4% of outer leaves so the mound stays calm & grounded
+    float isIdleScout = step(0.96, fract(vPhase * 17.3));
+    float stirLoop = max(0.0, sin(uFlutterPhase * 0.38 + vPhase * 19.0)) * uIdleStir * isIdleScout;
+    if (stirLoop > 0.01) {
+      float stirAng = pa + uFlutterPhase * 0.55 + stirLoop * 1.2;
+      float stirR = rBase + 0.12 * stirLoop;
+      pilePos.x = mix(pilePos.x, cos(stirAng) * stirR, stirLoop * 0.65);
+      pilePos.z = mix(pilePos.z, sin(stirAng) * stirR, stirLoop * 0.65);
+      pilePos.y += stirLoop * 0.14;
+    }
+
+    // Gentle gliding sway during hover <-> pile transition (no tornado whip)
+    float transArc = sin(3.14159265 * pileEase);
+    vec3 formPos = mix(spiritPos, pilePos, pileEase);
+    formPos.x += cos(uFlutterPhase * 1.9 + vPhase * 12.0) * transArc * (0.08 + 0.05 * vPhase);
+    formPos.z += sin(uFlutterPhase * 1.7 + vPhase * 14.0) * transArc * (0.08 + 0.05 * vPhase);
+    formPos.y += transArc * (0.04 + 0.04 * (1.0 - aLeafPile.w));
+
+    // 2b. Whirlwind dance: leaves peel off the mound in a staggered cascade and spiral up a cone
+    float dProg = clamp(uDance * 1.6 - aLeafPile.w * 0.6, 0.0, 1.0);
+    float dEase = dProg * dProg * (3.0 - 2.0 * dProg);
+    float colH = fract(vPhase * 3.17 + aLeafPile.x * 0.7);
+    float dRad = (0.14 + 0.42 * colH * colH + 0.05 * sin(uDancePhase * 2.3 + vPhase * 20.0)) * uMassScale;
+    float dAng = pa + uDancePhase * (2.6 - colH * 1.1) + colH * 5.5;
+    vec3 dancePos = vec3(cos(dAng) * dRad, (0.14 + colH * 1.52) * uMassScale, sin(dAng) * dRad);
+    formPos = mix(formPos, dancePos, dEase);
+
+    // 3. Spawn coalesce from scattered leaves
+    float scAng = aLeafProps.w + (1.0 - ease) * 1.25;
+    float scRad = aLeafProps.z;
+    vec3 scatterPos = vec3(cos(scAng) * scRad, 0.03 + fract(aLeafOrbit.w * 3.17) * 0.26, sin(scAng) * scRad);
+    vec3 centerPos = mix(scatterPos, formPos, ease);
+    centerPos.y += sin(ease * 3.14159265) * (0.24 + v * 0.30);
+
+    // 4. Orientation: exact tangent-plane mound frame + weather-vaning airflow frame (zero self-spin!)
+    vec3 eR = vec3(cos(pa), 0.0, sin(pa));
+    vec3 eT = vec3(-sin(pa), 0.0, cos(pa));
+    float slope = (1.5707963 * moundH / max(0.15, maxR)) * sin(3.14159265 * clamp(pr, 0.0, 1.0)) * 0.88;
+    vec3 moundN = normalize(vec3(eR.x * slope, 1.0, eR.z * slope));
+    vec3 downSlope = normalize(cross(moundN, eT));
+    float inPlaneAng = (fract(vPhase * 13.7) - 0.5) * 6.2831 + stirLoop * 1.1;
+    vec3 pX = normalize(cos(inPlaneAng) * eT + sin(inPlaneAng) * downSlope);
+    vec3 pY = normalize(cross(moundN, pX));
+    float jX = (fract(vPhase * 5.3) - 0.5) * 0.16 + uGust * 0.12 * sin(vPhase * 8.0) + stirLoop * 0.35;
+    float jY = (fract(vPhase * 3.7) - 0.5) * 0.16 + stirLoop * 0.28;
+    vec3 pN = normalize(moundN + pX * jX + pY * jY);
+    pX = normalize(pX - pN * dot(pX, pN));
+    pY = cross(pN, pX);
+
+    // Calm horizontal hover direction matching resting orientation (prevents twist when stopping/settling)
+    vec3 calmX = normalize(vec3(pX.x, 0.0, pX.z) + vec3(0.001, 0.0, 0.0));
+    float moveAlign = smoothstep(0.03, 0.42, uSpeedNorm);
+    vec3 flowDir = normalize(fwd + right * ((vPhase - 0.5) * 0.34 + sin(uFlutterPhase * 1.45 - wakeT * 4.4 + vPhase * 8.0) * 0.16));
+    float alignSign = dot(calmX, flowDir) < 0.0 ? -1.0 : 1.0;
+    vec3 aX = normalize(mix(calmX, flowDir * alignSign, moveAlign));
+
+    float wavePitch = sin(uFlutterPhase * 1.75 - wakeT * 5.0 + vPhase * 9.0) * (0.13 + 0.14 * uSpeedNorm + 0.14 * uGust) * (1.0 - 0.55 * uGlideOpen);
+    float waveBank = cos(uFlutterPhase * 1.35 - wakeT * 4.0 + vPhase * 7.0) * (0.15 + 0.13 * uSpeedNorm + 0.12 * uGust);
+    float browPitch = (1.0 - smoothstep(0.0, 0.32, wakeT)) * 0.22 * moveAlign * (1.0 - uGlideOpen);
+    // 3D flank-wrapping aerodynamic leaf normal (side leaves wrap smoothly around the rounded head & flanks)
+    vec3 relVol = spiritPos - (spinePt + vec3(0.0, 0.06 * uMassScale * (1.0 - wakeT * 0.6), 0.0));
+    vec3 outDir3D = normalize(vec3(relVol.x, max(-0.18, relVol.y) + 0.10, relVol.z) + vec3(0.0, 0.04, 0.0));
+    float wrapWeight = mix(0.82, 0.46, smoothstep(0.18, 0.78, wakeT)) * (1.0 - 0.68 * uGlideOpen);
+    vec3 baseNormal = normalize(mix(vec3(0.0, 1.0, 0.0), outDir3D, wrapWeight));
+    vec3 aN = normalize(
+      baseNormal
+      + fwd * (wavePitch - browPitch + uJumpDive * headDiveMask * 0.28)
+      + right * (waveBank + uTurnBank.x * 0.30)
+    );
+    aN = normalize(mix(aN, vec3(0.0, 1.0, 0.0), clamp(spillAmt * 0.85, 0.0, 0.85)));
+    vec3 aXProj = aX - aN * dot(aX, aN);
+    if (length(aXProj) < 0.05) aXProj = cross(aN, right);
+    aX = normalize(aXProj);
+
+    // Align pile in-plane orientation with aX hemisphere so blend never cancels out
+    if (dot(aX, pX) < 0.0) {
+      pX = -pX;
+      pY = -pY;
+    }
+
+    float pileWeight = pileEase * (1.0 - dEase);
+    vec3 bN = normalize(mix(aN, pN, pileWeight));
+    vec3 bX = mix(aX, pX, pileWeight);
+    bX = normalize(bX - bN * dot(bX, bN) + vec3(0.0001, 0.0, 0.0));
+    vec3 bY = cross(bN, bX);
+    mat3 baseRot = mat3(bX, bY, bN);
+
+    float fadeIn = smoothstep(0.0, 0.22, prog);
+    float sMin = min(uLeafSizeMin, uLeafSizeMax);
+    float sMax = max(uLeafSizeMin, uLeafSizeMax);
+    float effSeed = mix(sizeSeed, 0.36 + 0.64 * sizeSeed, pileWeight * 0.65);
+    float sizeDiversity = mix(sMin, sMax, effSeed) * aLeafProps.x * tileAreaComp(tileIdx);
+    float pileSizeBoost = mix(1.0, 1.32, pileWeight);
+    float sc = uLeafScale * sizeDiversity * fadeIn * present * (0.82 + 0.24 * uMassScale) * pileSizeBoost;
+
+    // Living leaf: gentle animated cupping + slow twist (calmer & flatter when shingled in pile)
+    vec3 lp = position;
+    float nx = lp.x / 0.11;
+    float ny = lp.y / 0.09;
+    float calm = mix(1.0, 0.18, pileWeight);
+    float curlAmp = (0.010 + 0.015 * (0.5 + 0.5 * sin(uFlutterPhase * 1.3 + vPhase * 8.0))) * calm;
+    lp.z += (ny * ny * 0.8 - nx * nx * 0.6) * curlAmp;
+    lp.z += nx * ny * sin(uFlutterPhase * 1.1 + vPhase * 5.0) * 0.014 * calm;
+
+    vec3 localV = baseRot * (lp * sc);
+    vec3 localN = bN;
+
+    if (dEase > 0.001) {
+      float danceYaw = -dAng + 1.5708 + sin(uDancePhase * 1.7 + vPhase * 9.0) * 0.5;
+      float dancePitch = 0.5 + sin(uDancePhase * 2.1 + vPhase * 13.0) * 0.9;
+      float danceRoll = sin(uDancePhase * 1.3 + vPhase * 7.0) * 1.0 + (colH - 0.5) * 0.8;
+      mat3 danceRot = rotY(danceYaw) * rotX(dancePitch) * rotZ(danceRoll);
+      localV = mix(localV, danceRot * (lp * sc), dEase);
+      localN = normalize(mix(localN, danceRot * normalize(normal), dEase));
+    }
+
+    vec3 outDir = centerPos - uWakePts[0];
+    vec3 shellN = normalize(mix(outDir + vec3(0.0, 0.05, 0.0), vec3(formPos.x, 0.72, formPos.z), pileEase) + vec3(0.0, 0.02, 0.0));
+    vec3 blendedN = normalize(mix(localN, shellN, 0.44));
+
+    vec4 wp = modelMatrix * vec4(centerPos + localV, 1.0);
+    vWorldPos = wp.xyz;
+    vNormalW = normalize(mat3(modelMatrix) * blendedN);
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+const LEAF_SPIRIT_FRAG = /* glsl */ `
+  uniform sampler2D uLeafTex;
+  uniform vec3 uSunDir;
+  uniform float uNightMix;
+  uniform float uVariance;
+  uniform float uGlow;
+
+  varying vec2 vAtlasUv;
+  varying vec3 vNormalW;
+  varying vec3 vWorldPos;
+  varying vec3 vColLight;
+  varying vec3 vColMid;
+  varying vec3 vColShadow;
+  varying float vPhase;
+  varying float vHeightNorm;
+  varying float vTint;
+  varying float vWarm;
+  varying float vCoreDepth;
+
+  float hash21(vec2 p) {
+    p = fract(p * vec2(127.1, 311.7));
+    p += dot(p, p + 34.5);
+    return fract(p.x * p.y);
+  }
+  float noise2(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+      mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+      f.y
+    );
+  }
+
+  void main() {
+    vec4 tex = texture2D(uLeafTex, vAtlasUv);
+    // Soft pigment edge resolved by alpha-to-coverage (MSAA) rather than a hard cut
+    float a = smoothstep(0.30, 0.64, tex.a);
+    if (a < 0.02) discard;
+
+    vec3 N = normalize(vNormalW);
+    if (!gl_FrontFacing) N = -N;
+    vec3 L = normalize(uSunDir);
+    vec3 V = normalize(cameraPosition - vWorldPos);
+
+    float paper = (noise2(vWorldPos.xy * 12.0) * 0.65 + noise2(vWorldPos.xy * 28.0) * 0.35 - 0.5) * 0.12;
+    float tooth = (tex.g - 0.5) * 0.10;
+    float underAO = clamp(N.y, -1.0, 1.0) * 0.22;
+    float ndl = dot(N, L) * 0.42 + 0.46 + underAO + vHeightNorm * 0.14;
+    float brushLum = (tex.r - 0.72) * 0.52;
+    float tone = clamp(ndl + brushLum + (vPhase - 0.5) * 0.16 + paper + tooth, 0.0, 1.0);
+
+    vec3 coolShadow = vColShadow * vec3(0.92, 1.00, 1.08);
+    vec3 warmLight = vColLight * vec3(1.02, 1.01, 0.95);
+    vec3 col = mix(coolShadow, vColMid, smoothstep(0.08, 0.54, tone));
+    col = mix(col, warmLight, smoothstep(0.58, 0.92, tone));
+
+    // Volumetric core depth: inner core is slightly softer/darker while outer wind-catching leaves shine
+    col *= mix(0.84, 1.05, vCoreDepth);
+
+    col *= mix(0.80, 1.03, tex.b);
+    float veinD = smoothstep(0.03, 0.26, 1.0 - tex.b);
+    col *= 1.0 - veinD * 0.16;
+
+    // Every leaf is its own little character: value shift, a few yellowing, a few cooler
+    col *= 1.0 + vTint * 0.16 * uVariance;
+    col = mix(col, col * vec3(1.20, 1.05, 0.62), clamp(vWarm * uVariance, 0.0, 1.0) * 0.85);
+    col = mix(col, col * vec3(0.86, 1.00, 1.10), max(-vTint, 0.0) * 0.24 * uVariance);
+
+    // Back-lit translucency: leaves glow when the sun is behind them
+    float back = pow(clamp(-dot(V, L), 0.0, 1.0), 1.6);
+    float facing = abs(dot(N, L));
+    float trans = back * facing;
+    col += vColLight * vec3(1.0, 1.0, 0.62) * trans * (0.36 + 0.16 * vCoreDepth) * (1.0 - uNightMix);
+
+    float rim = pow(1.0 - abs(dot(N, V)), 2.2) * smoothstep(0.45, 0.95, ndl);
+    col += vColLight * rim * 0.18;
+
+    // Pigment pooling at the rim
+    float edge = 1.0 - smoothstep(0.55, 0.95, tex.a);
+    col = mix(col, col * vec3(0.78, 0.86, 0.80), edge * 0.36);
+
+    vec3 nightCol = col * vec3(0.38, 0.52, 0.80);
+    col = mix(col, nightCol, uNightMix * 0.75);
+
+    // Night: veins glow faintly like bioluminescent moss
+    float veinI = smoothstep(0.05, 0.26, 1.0 - tex.b);
+    col += vec3(0.30, 0.95, 0.60) * veinI * uNightMix * uGlow * (0.18 + 0.26 * vHeightNorm);
+
+    gl_FragColor = vec4(col, a);
+  }
+`;
+
+// ---- Subtle Painterly Wind Wisps (translucent watercolor air ribbons) ----
+const WIND_WISP_VERT = /* glsl */ `
+  attribute vec2 aWispMeta; // x: ribbonIndex, y: phase
+  varying vec2 vUv;
+  varying vec2 vMeta;
+  void main() {
+    vUv = uv;
+    vMeta = aWispMeta;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const WIND_WISP_FRAG = /* glsl */ `
+  uniform float uTime;
+  uniform float uEnergy;
+  uniform float uNightMix;
+  uniform vec3 uColDay;
+  uniform vec3 uColNight;
+  varying vec2 vUv;
+  varying vec2 vMeta;
+
+  void main() {
+    float s = clamp(vUv.x, 0.0, 1.0);
+    float w = abs(vUv.y);
+    float edgeFade = pow(max(0.0, 1.0 - w), 1.9);
+    float endFade = smoothstep(0.0, 0.20, s) * (1.0 - smoothstep(0.68, 1.0, s));
+    float flow = sin((s * 7.5 - uTime * (1.35 + vMeta.x * 0.22) + vMeta.y * 6.2831)) * 0.5 + 0.5;
+    float fine = sin((s * 16.0 - uTime * 2.1 + vMeta.y * 12.0)) * 0.5 + 0.5;
+    float streak = smoothstep(0.22, 0.88, flow * 0.65 + fine * 0.35);
+    float alpha = edgeFade * endFade * (0.28 + 0.72 * streak) * clamp(uEnergy, 0.0, 1.35) * mix(0.20, 0.28, uNightMix);
+    if (alpha < 0.004) discard;
+    vec3 col = mix(uColDay, uColNight, uNightMix);
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
+// Dark matte interior leaf-shadow bed (strictly inside idle haystack so gaps never show bright grass)
+const PILE_SHADOW_VERT = /* glsl */ `
+  varying vec3 vNormalW;
+  varying vec3 vWorldPos;
+  varying float vH;
+  void main() {
+    vH = clamp(position.y / 0.40, 0.0, 1.0);
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vWorldPos = wp.xyz;
+    vNormalW = normalize(mat3(modelMatrix) * normal);
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+const PILE_SHADOW_FRAG = /* glsl */ `
+  uniform vec3 uShadowCol;
+  uniform float uAlpha;
+  uniform float uNightMix;
+  varying vec3 vNormalW;
+  varying vec3 vWorldPos;
+  varying float vH;
+
+  float h21(vec2 p) {
+    p = fract(p * vec2(127.1, 311.7));
+    p += dot(p, p + 34.5);
+    return fract(p.x * p.y);
+  }
+  float n2(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x), f.y);
+  }
+
+  void main() {
+    if (uAlpha < 0.01) discard;
+    float mottle = n2(vWorldPos.xz * 14.0) * 0.65 + n2(vWorldPos.xz * 32.0) * 0.35;
+    vec3 col = uShadowCol * mix(0.42, 0.80, mottle * 0.6 + vH * 0.4);
+    col = mix(col, col * vec3(0.40, 0.55, 0.85), uNightMix * 0.7);
+    gl_FragColor = vec4(col, uAlpha);
+  }
+`;
+
+// ---- Curious sprout (stem bent in the vertex shader; leaves are plain meshes placed at the tip) ----
+const SPROUT_STEM_VERT = /* glsl */ `
+  uniform float uH;
+  uniform vec2 uBend;
+  varying float vS;
+  varying vec3 vN;
+  void main() {
+    float s = clamp(position.y, 0.0, 1.0);
+    vS = s;
+    vec3 p = vec3(uBend.x * s * s, uH * s, uBend.y * s * s) + vec3(position.x, 0.0, position.z);
+    vN = normalize(mat3(modelMatrix) * vec3(position.x, 0.25, position.z));
+    gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(p, 1.0);
+  }
+`;
+const SPROUT_STEM_FRAG = /* glsl */ `
+  uniform vec3 uMid;
+  uniform vec3 uShadow;
+  uniform vec3 uSunDir;
+  uniform float uNightMix;
+  varying float vS;
+  varying vec3 vN;
+  void main() {
+    float l = clamp(dot(normalize(vN), normalize(uSunDir)) * 0.5 + 0.62, 0.25, 1.0);
+    vec3 col = mix(uShadow, uMid, 0.3 + vS * 0.7) * l * 1.35;
+    col = mix(col, col * vec3(0.38, 0.52, 0.80), uNightMix * 0.75);
+    gl_FragColor = vec4(col, 1.0);
+  }
+`;
+const SPROUT_LEAF_VERT = /* glsl */ `
+  varying vec2 vUv;
+  varying vec3 vN;
+  varying vec3 vWorldPos;
+  void main() {
+    vUv = uv;
+    vN = normalize(mat3(modelMatrix) * normal);
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vWorldPos = wp.xyz;
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+const SPROUT_LEAF_FRAG = /* glsl */ `
+  uniform sampler2D uTex;
+  uniform vec3 uLight;
+  uniform vec3 uMid;
+  uniform vec3 uSunDir;
+  uniform float uNightMix;
+  uniform float uGlow;
+  varying vec2 vUv;
+  varying vec3 vN;
+  varying vec3 vWorldPos;
+  void main() {
+    vec4 tex = texture2D(uTex, vUv);
+    float a = smoothstep(0.30, 0.64, tex.a);
+    if (a < 0.02) discard;
+    vec3 N = normalize(vN);
+    if (!gl_FrontFacing) N = -N;
+    vec3 L = normalize(uSunDir);
+    vec3 V = normalize(cameraPosition - vWorldPos);
+    float l = clamp(dot(N, L) * 0.45 + 0.62, 0.3, 1.1);
+    vec3 col = mix(uMid, uLight, smoothstep(0.55, 1.0, l)) * (0.82 + tex.r * 0.28) * mix(0.82, 1.03, tex.b);
+    float back = pow(clamp(-dot(V, L), 0.0, 1.0), 1.5) * abs(dot(N, L));
+    col += uLight * vec3(1.0, 1.0, 0.65) * back * 0.45 * (1.0 - uNightMix);
+    float veinI = smoothstep(0.05, 0.26, 1.0 - tex.b);
+    col = mix(col, col * vec3(0.38, 0.52, 0.80), uNightMix * 0.75);
+    col += vec3(0.30, 0.95, 0.60) * veinI * uNightMix * uGlow * 0.55;
+    gl_FragColor = vec4(col, a);
+  }
+`;
+
+// ---- Motes: pollen by day, fireflies at night. Pure GPU, drifts around the hovering spirit and trails behind it ----
+const MOTE_VERT = /* glsl */ `
+  attribute vec4 aSeed;
+  uniform float uTime;
+  uniform float uMass;
+  uniform float uHoverY;
+  uniform float uActive;
+  uniform float uGust;
+  uniform float uSpeedNorm;
+  uniform vec2 uVelXZ;
+  uniform float uBoost;
+  uniform float uPx;
+  varying float vA;
+  void main() {
+    float life = fract(uTime * (0.035 + aSeed.x * 0.045) + aSeed.y);
+    float dir = aSeed.x > 0.5 ? 1.0 : -1.0;
+    float ang = aSeed.z * 6.2831 + uTime * (0.25 + aSeed.w * 0.5) * dir;
+    float rad = (0.18 + aSeed.w * 0.62 + life * 0.25) * uMass;
+    vec3 p = vec3(cos(ang) * rad, uHoverY * 0.85 + (0.08 + life * 1.55) * uMass, sin(ang) * rad);
+    p.xz += vec2(sin(uTime * 0.8 + aSeed.x * 30.0), cos(uTime * 0.7 + aSeed.y * 30.0)) * 0.05;
+    p.xz -= uVelXZ * uSpeedNorm * (0.25 + life * 0.75);
+    p.y += uGust * 0.15 * sin(aSeed.z * 10.0 + uTime * 3.0);
+    vec4 mv = modelViewMatrix * vec4(p, 1.0);
+    gl_Position = projectionMatrix * mv;
+    float fade = sin(3.14159 * life);
+    float on = step(aSeed.x * 0.999, uActive);
+    vA = fade * fade * on;
+    gl_PointSize = uPx * (0.55 + aSeed.w * 0.95) * (1.0 + uBoost * 0.45) / max(0.1, -mv.z);
+  }
+`;
+const MOTE_FRAG = /* glsl */ `
+  uniform vec3 uColDay;
+  uniform vec3 uColNight;
+  uniform float uNight;
+  uniform float uBoost;
+  varying float vA;
+  void main() {
+    float r = length(gl_PointCoord - 0.5) * 2.0;
+    float soft = 1.0 - smoothstep(0.0, 1.0, r);
+    soft *= soft;
+    vec3 col = mix(uColDay, uColNight, uNight);
+    float alpha = soft * vA * mix(0.38, 1.0, uNight) * (1.0 + uBoost * 0.8);
+    if (alpha < 0.003) discard;
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
+// Damped spring (sub-stepped) for organic overshoot
+function springStep(s, target, k, damp, dt) {
+  const steps = Math.max(1, Math.ceil(dt / 0.008));
+  const h = dt / steps;
+  for (let i = 0; i < steps; i++) {
+    s.v += (k * (target - s.x) - damp * s.v) * h;
+    s.x += s.v * h;
+  }
+}
+
+const _qA = new THREE.Quaternion();
+const _qB = new THREE.Quaternion();
+const _qC = new THREE.Quaternion();
+const _qD = new THREE.Quaternion();
+const _qFlat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+const _axY = new THREE.Vector3(0, 1, 0);
+const _axZ = new THREE.Vector3(0, 0, 1);
+const _tan = new THREE.Vector3();
+const _col = new THREE.Color();
+const _colB = new THREE.Color();
+const _COL_WARM = new THREE.Color(1.25, 1.05, 0.55);
+
+function makeSproutLeafGeometry(tile) {
+  const geo = makeCurvedLeafGeometry();
+  const col = tile % LEAF_ATLAS_COLS;
+  const row = Math.floor(tile / LEAF_ATLAS_COLS);
+  const uv = geo.attributes.uv;
+  for (let i = 0; i < uv.count; i++) {
+    const u = 0.015 + uv.getX(i) * 0.97;
+    const v = 0.015 + uv.getY(i) * 0.97;
+    uv.setXY(i, (col + u) / LEAF_ATLAS_COLS, ((LEAF_ATLAS_ROWS - 1 - row) + v) / LEAF_ATLAS_ROWS);
+  }
+  geo.translate(0.1, 0, 0); // pivot at the petiole so the leaf unfurls from the stem tip
+  return geo;
+}
+
+export function createKonoha() {
+  const group = new THREE.Group();
+  group.name = 'persona-konoha';
+
+  const defaultPalette = BASE_PALETTES.heartland;
+  const config = {
+    paletteKey: 'heartland',
+    autoAbsorbColor: true,
+    leafLight: defaultPalette.leafLightColor,
+    leafMid: defaultPalette.leafMidColor,
+    leafShadow: defaultPalette.leafShadowColor,
+    leafCount: 280,
+    leafScale: 1.05,
+    leafSizeMin: 0.55,
+    leafSizeMax: 1.65,
+    hoverHeight: 0.42,
+    jumpDive: 0.65,
+    tailJumpReact: 0.35,
+    tailLength: 1.15,
+    windWisps: 1.0,
+    hollowness: 1.0,
+    swirlSpeed: 0.52,
+    amorphAmp: 0.76,
+    shedRate: 1.0,
+    pileHeight: 0.48,
+    playfulness: 1.0, // how often idle surprises (whirlwind, sprout) happen
+    leafVariance: 1.0, // per-leaf colour variety
+    glow: 1.0, // night glow of veins + motes
+  };
+
+  const leafTex = makeBotanicalLeafAtlas();
+  const baseLeafGeo = makeCurvedLeafGeometry();
+  const instGeo = new THREE.InstancedBufferGeometry();
+  instGeo.index = baseLeafGeo.index;
+  instGeo.attributes.position = baseLeafGeo.attributes.position;
+  instGeo.attributes.normal = baseLeafGeo.attributes.normal;
+  instGeo.attributes.uv = baseLeafGeo.attributes.uv;
+
+  const aLeafOrbit = new Float32Array(MAX_LEAVES * 4);
+  const aLeafProps = new Float32Array(MAX_LEAVES * 4);
+  const aLeafStyle = new Float32Array(MAX_LEAVES * 4);
+  const aLeafPile = new Float32Array(MAX_LEAVES * 4);
+  const aLeafMeta = new Float32Array(MAX_LEAVES * 4);
+  const aLeafIdx = new Float32Array(MAX_LEAVES);
+  const aColLight = new Float32Array(MAX_LEAVES * 3);
+  const aColMid = new Float32Array(MAX_LEAVES * 3);
+  const aColShadow = new Float32Array(MAX_LEAVES * 3);
+
+  const rand = mulberry32(202612);
+  const cL = new THREE.Color(config.leafLight);
+  const cM = new THREE.Color(config.leafMid);
+  const cS = new THREE.Color(config.leafShadow);
+
+  for (let i = 0; i < MAX_LEAVES; i++) {
+    const i4 = i * 4;
+    const i3 = i * 3;
+    const v = 0.04 + 0.94 * Math.pow(rand(), 0.85);
+    const az = i * 2.399963 + (rand() - 0.5) * 0.45;
+    aLeafOrbit[i4 + 0] = az;
+    aLeafOrbit[i4 + 1] = v;
+    aLeafOrbit[i4 + 2] = (rand() - 0.5) * 0.95;
+    aLeafOrbit[i4 + 3] = rand();
+
+    // Micro jitter only; actual size span comes from uLeafSizeMin..uLeafSizeMax + aLeafMeta.w
+    aLeafProps[i4 + 0] = 0.94 + rand() * 0.12;
+    aLeafProps[i4 + 1] = 0.65 + rand() * 0.80;
+    aLeafProps[i4 + 2] = 1.0 + rand() * 1.9;
+    aLeafProps[i4 + 3] = rand() * Math.PI * 2;
+
+    aLeafStyle[i4 + 0] = i % LEAF_TILE_COUNT;
+    aLeafStyle[i4 + 1] = rand() < 0.34 ? 1.0 : 0.0;
+    aLeafStyle[i4 + 2] = (rand() - 0.5) * 2; // tint
+    aLeafStyle[i4 + 3] = Math.pow(rand(), 3.0) * 0.92; // warmth
+
+    const pr = Math.pow(rand(), 0.86);
+    const pa = i * 2.399963 + (rand() - 0.5) * 0.38;
+    aLeafPile[i4 + 0] = pr;
+    aLeafPile[i4 + 1] = pa;
+    aLeafPile[i4 + 2] = 0.72 + rand() * 0.32;
+    aLeafPile[i4 + 3] = Math.min(1, pr * 0.5 + (1 - v) * 0.5);
+
+    // Seamless overlapping aerodynamic strata; first 16 leaves stay balanced down to minimum count
+    let role = 0;
+    let wakeT = 0;
+    let sizeSeed = 0.5;
+    if (i < MIN_LEAVES) {
+      if (i < 7) {
+        role = 0;
+        wakeT = Math.pow(rand(), 1.35) * 0.22;
+        sizeSeed = 0.35 + rand() * 0.55;
+      } else if (i < 12) {
+        role = 1;
+        wakeT = 0.12 + rand() * 0.36;
+        sizeSeed = 0.30 + rand() * 0.55;
+      } else if (i < 15) {
+        role = 2;
+        wakeT = 0.32 + rand() * 0.58;
+        sizeSeed = 0.25 + rand() * 0.45;
+      } else {
+        role = 3;
+        wakeT = rand() * 0.75;
+        sizeSeed = 0.25 + rand() * 0.45;
+      }
+    } else {
+      const rRole = rand();
+      if (rRole < 0.42) {
+        role = 0;
+        wakeT = Math.pow(rand(), 1.45) * 0.20;
+        sizeSeed = 0.20 + Math.pow(rand(), 0.85) * 0.80;
+      } else if (rRole < 0.70) {
+        role = 1;
+        wakeT = 0.12 + rand() * 0.36;
+        sizeSeed = Math.pow(rand(), 0.95);
+      } else if (rRole < 0.92) {
+        role = 2;
+        wakeT = 0.32 + Math.pow(rand(), 0.85) * 0.68;
+        sizeSeed = Math.pow(rand(), 1.05) * (1.0 - 0.16 * wakeT);
+      } else {
+        role = 3;
+        wakeT = rand() * 0.88;
+        sizeSeed = Math.pow(rand(), 1.15);
+      }
+    }
+    aLeafMeta[i4 + 0] = role;
+    aLeafMeta[i4 + 1] = wakeT;
+    aLeafMeta[i4 + 2] = (rand() - 0.5) * 1.30; // tilted orbital plane
+    aLeafMeta[i4 + 3] = sizeSeed;
+
+    aLeafIdx[i] = i;
+
+    aColLight[i3 + 0] = cL.r; aColLight[i3 + 1] = cL.g; aColLight[i3 + 2] = cL.b;
+    aColMid[i3 + 0] = cM.r; aColMid[i3 + 1] = cM.g; aColMid[i3 + 2] = cM.b;
+    aColShadow[i3 + 0] = cS.r; aColShadow[i3 + 1] = cS.g; aColShadow[i3 + 2] = cS.b;
+  }
+
+  const attrColL = new THREE.InstancedBufferAttribute(aColLight, 3);
+  const attrColM = new THREE.InstancedBufferAttribute(aColMid, 3);
+  const attrColS = new THREE.InstancedBufferAttribute(aColShadow, 3);
+
+  instGeo.setAttribute('aLeafOrbit', new THREE.InstancedBufferAttribute(aLeafOrbit, 4));
+  instGeo.setAttribute('aLeafProps', new THREE.InstancedBufferAttribute(aLeafProps, 4));
+  instGeo.setAttribute('aLeafStyle', new THREE.InstancedBufferAttribute(aLeafStyle, 4));
+  instGeo.setAttribute('aLeafPile', new THREE.InstancedBufferAttribute(aLeafPile, 4));
+  instGeo.setAttribute('aLeafMeta', new THREE.InstancedBufferAttribute(aLeafMeta, 4));
+  instGeo.setAttribute('aLeafIdx', new THREE.InstancedBufferAttribute(aLeafIdx, 1));
+  instGeo.setAttribute('aColLight', attrColL);
+  instGeo.setAttribute('aColMid', attrColM);
+  instGeo.setAttribute('aColShadow', attrColS);
+  instGeo.instanceCount = MAX_LEAVES;
+
+  const wakeWorld = Array.from({ length: WAKE_COUNT }, () => new THREE.Vector3());
+  const wakeVel = Array.from({ length: WAKE_COUNT }, () => new THREE.Vector3());
+  const wakeLocal = Array.from({ length: WAKE_COUNT }, () => new THREE.Vector3());
+
+  const leafMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uLeafTex: { value: leafTex },
+      uAtlasGrid: { value: new THREE.Vector2(LEAF_ATLAS_COLS, LEAF_ATLAS_ROWS) },
+      uSwirlPhase: { value: 0 },
+      uFlutterPhase: { value: 0 },
+      uAssemble: { value: 1 },
+      uIdlePile: { value: 0 },
+      uPileHeight: { value: config.pileHeight },
+      uIdleStir: { value: 0 },
+      uGust: { value: 0 },
+      uGustDir: { value: new THREE.Vector2(1, 0) },
+      uActiveCount: { value: config.leafCount },
+      uLeafScale: { value: config.leafScale },
+      uLeafSizeMin: { value: config.leafSizeMin },
+      uLeafSizeMax: { value: config.leafSizeMax },
+      uHollowness: { value: config.hollowness },
+      uAmorphAmp: { value: config.amorphAmp },
+      uSpeedNorm: { value: 0 },
+      uVelXZ: { value: new THREE.Vector2(0, 1) },
+      uTurnBank: { value: new THREE.Vector2(0, 0) },
+      uMassScale: { value: 1 },
+      uSquash: { value: 1 },
+      uTakeoff: { value: 0 },
+      uJumpDive: { value: 0 },
+      uGlideOpen: { value: 0 },
+      uLandSpill: { value: 0 },
+      uDance: { value: 0 },
+      uDancePhase: { value: 0 },
+      uWakePts: { value: wakeLocal },
+      uSunDir: { value: new THREE.Vector3(-10, 16, 8).normalize() },
+      uNightMix: { value: 0 },
+      uVariance: { value: config.leafVariance },
+      uGlow: { value: config.glow },
+    },
+    vertexShader: LEAF_SPIRIT_VERT,
+    fragmentShader: LEAF_SPIRIT_FRAG,
+    side: THREE.DoubleSide,
+    transparent: false,
+    alphaToCoverage: true,
+  });
+
+  const leafShell = new THREE.Mesh(instGeo, leafMat);
+  leafShell.frustumCulled = false;
+  leafShell.renderOrder = 5;
+  group.add(leafShell);
+
+  // ---- Subtle Painterly Wind Wisps (4 procedural ribbons, 0 GC per frame) ----
+  const vertsPerWisp = (WISP_SEGS + 1) * 2;
+  const totalWispVerts = WISP_COUNT * vertsPerWisp;
+  const wispPosArr = new Float32Array(totalWispVerts * 3);
+  const wispUvArr = new Float32Array(totalWispVerts * 2);
+  const wispMetaArr = new Float32Array(totalWispVerts * 2);
+  const wispIdxArr = [];
+
+  for (let r = 0; r < WISP_COUNT; r++) {
+    const baseV = r * vertsPerWisp;
+    const phase = (r * 0.37 + 0.13) % 1;
+    for (let i = 0; i <= WISP_SEGS; i++) {
+      const s = i / WISP_SEGS;
+      for (let side = 0; side < 2; side++) {
+        const vi = baseV + i * 2 + side;
+        wispUvArr[vi * 2 + 0] = s;
+        wispUvArr[vi * 2 + 1] = side === 0 ? -1 : 1;
+        wispMetaArr[vi * 2 + 0] = r;
+        wispMetaArr[vi * 2 + 1] = phase;
+      }
+      if (i < WISP_SEGS) {
+        const a = baseV + i * 2;
+        const b = a + 1;
+        const c = a + 2;
+        const d = a + 3;
+        wispIdxArr.push(a, c, b, b, c, d);
+      }
+    }
+  }
+  const wispGeo = new THREE.BufferGeometry();
+  const wispPosAttr = new THREE.BufferAttribute(wispPosArr, 3);
+  wispPosAttr.setUsage(THREE.DynamicDrawUsage);
+  wispGeo.setAttribute('position', wispPosAttr);
+  wispGeo.setAttribute('uv', new THREE.BufferAttribute(wispUvArr, 2));
+  wispGeo.setAttribute('aWispMeta', new THREE.BufferAttribute(wispMetaArr, 2));
+  wispGeo.setIndex(wispIdxArr);
+
+  const wispMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uEnergy: { value: 0 },
+      uNightMix: { value: 0 },
+      uColDay: { value: new THREE.Color('#eef7dc') },
+      uColNight: { value: new THREE.Color('#9be8d2') },
+    },
+    vertexShader: WIND_WISP_VERT,
+    fragmentShader: WIND_WISP_FRAG,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const windWispsMesh = new THREE.Mesh(wispGeo, wispMat);
+  windWispsMesh.frustumCulled = false;
+  windWispsMesh.renderOrder = 6;
+  group.add(windWispsMesh);
+
+  // Low gravity-settled bell inner leaf-shadow bed (kept strictly inside leaf canopy)
+  const pileShadowGeo = new THREE.SphereGeometry(0.32, 20, 10, 0, Math.PI * 2, 0, Math.PI * 0.5);
+  const psPos = pileShadowGeo.attributes.position;
+  for (let i = 0; i < psPos.count; i++) {
+    const px = psPos.getX(i);
+    const pz = psPos.getZ(i);
+    const rNorm = Math.min(1, Math.hypot(px, pz) / 0.32);
+    const cBell = Math.cos(Math.PI * 0.5 * rNorm);
+    psPos.setY(i, cBell * cBell * 0.21);
+  }
+  pileShadowGeo.computeVertexNormals();
+  const pileShadowMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uShadowCol: { value: new THREE.Color(config.leafShadow) },
+      uAlpha: { value: 0 },
+      uNightMix: { value: 0 },
+    },
+    vertexShader: PILE_SHADOW_VERT,
+    fragmentShader: PILE_SHADOW_FRAG,
+    transparent: true,
+    depthWrite: true,
+  });
+  const pileShadowMesh = new THREE.Mesh(pileShadowGeo, pileShadowMat);
+  pileShadowMesh.position.y = 0.012;
+  pileShadowMesh.visible = false;
+  pileShadowMesh.renderOrder = 4;
+  group.add(pileShadowMesh);
+
+  // ---- Curious sprout ----
+  const sprout = new THREE.Group();
+  sprout.visible = false;
+  group.add(sprout);
+
+  const stemGeo = new THREE.CylinderGeometry(0.0075, 0.016, 1, 7, 12, true);
+  stemGeo.translate(0, 0.5, 0);
+  const stemMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uH: { value: 0.5 },
+      uBend: { value: new THREE.Vector2(0, 0) },
+      uMid: { value: new THREE.Color(config.leafMid) },
+      uShadow: { value: new THREE.Color(config.leafShadow) },
+      uSunDir: { value: leafMat.uniforms.uSunDir.value },
+      uNightMix: { value: 0 },
+    },
+    vertexShader: SPROUT_STEM_VERT,
+    fragmentShader: SPROUT_STEM_FRAG,
+    side: THREE.DoubleSide,
+  });
+  const stemMesh = new THREE.Mesh(stemGeo, stemMat);
+  stemMesh.frustumCulled = false;
+  stemMesh.renderOrder = 6;
+  sprout.add(stemMesh);
+
+  const sproutLeafGeo = makeSproutLeafGeometry(3);
+  const sproutLeafMats = [];
+  const sproutLeaves = [0, 1, 2].map(() => {
+    const m = new THREE.ShaderMaterial({
+      uniforms: {
+        uTex: { value: leafTex },
+        uLight: { value: new THREE.Color(config.leafLight) },
+        uMid: { value: new THREE.Color(config.leafMid) },
+        uSunDir: { value: leafMat.uniforms.uSunDir.value },
+        uNightMix: { value: 0 },
+        uGlow: { value: config.glow },
+      },
+      vertexShader: SPROUT_LEAF_VERT,
+      fragmentShader: SPROUT_LEAF_FRAG,
+      side: THREE.DoubleSide,
+      alphaToCoverage: true,
+    });
+    sproutLeafMats.push(m);
+    const mesh = new THREE.Mesh(sproutLeafGeo, m);
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 7;
+    sprout.add(mesh);
+    return mesh;
+  });
+
+  // ---- Motes ----
+  const MOTE_COUNT = 56;
+  const moteGeo = new THREE.BufferGeometry();
+  moteGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MOTE_COUNT * 3), 3));
+  const seedArr = new Float32Array(MOTE_COUNT * 4);
+  const mr = mulberry32(99173);
+  for (let i = 0; i < MOTE_COUNT; i++) {
+    seedArr[i * 4 + 0] = (i + 0.5) / MOTE_COUNT;
+    seedArr[i * 4 + 1] = mr();
+    seedArr[i * 4 + 2] = mr();
+    seedArr[i * 4 + 3] = mr();
+  }
+  moteGeo.setAttribute('aSeed', new THREE.BufferAttribute(seedArr, 4));
+  const moteMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uMass: { value: 1 },
+      uHoverY: { value: 0 },
+      uActive: { value: 0.5 },
+      uGust: { value: 0 },
+      uSpeedNorm: { value: 0 },
+      uVelXZ: { value: new THREE.Vector2(0, 1) },
+      uBoost: { value: 0 },
+      uPx: { value: 16 },
+      uColDay: { value: new THREE.Color('#fff3c4') },
+      uColNight: { value: new THREE.Color('#9dffb8') },
+      uNight: { value: 0 },
+    },
+    vertexShader: MOTE_VERT,
+    fragmentShader: MOTE_FRAG,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const motes = new THREE.Points(moteGeo, moteMat);
+  motes.frustumCulled = false;
+  motes.renderOrder = 8;
+  group.add(motes);
+
+  // ---- State & Damped Springs ----
+  let assembleProg = 0;
+  let assembleTime = 0;
+  const ASSEMBLE_DUR = 1.65;
+  let assembleToPile = false;
+  let idlePile = 0;
+  let forcePile = false;
+  let swirlPhase = 0;
+  let flutterPhase = 0;
+  let dancePhase = 0;
+  let smoothSpdNorm = 0;
+  let smoothSprint = 0;
+  let jumpDiveAmt = 0;
+  let smoothVx = 0;
+  let smoothVz = 1;
+  let prevVx = 0;
+  let prevVz = 1;
+  let bankX = 0;
+  let bankZ = 0;
+  let gustEnv = 0;
+  let gustDirX = 1;
+  let gustDirZ = 0;
+  let gustKick = 0; // strength of a pending ground-sweep, consumed in update()
+  let nextAutoGust = 5.5;
+  let shedTimer = 0;
+  let absorbTimer = 0;
+  let paintCursor = 0;
+  let filledLeafTop = config.leafCount;
+  let clock = 0;
+  let smoothCount = config.leafCount;
+  let wasJumping = false;
+  let wakeInitialized = false;
+
+  const hoverSpring = { x: 0.20, v: 0 };
+  const takeoffSpring = { x: 0, v: 0 };
+  const glideOpenSpring = { x: 0, v: 0 };
+  const landSpillSpring = { x: 0, v: 0 };
+  const jumpStretchSpring = { x: 1, v: 0 };
+
+  // Scratch vectors for wake + wind wisps (0 GC per frame)
+  const _coreWorld = new THREE.Vector3();
+  const _segDir = new THREE.Vector3();
+  const _wispCenter = new THREE.Vector3();
+  const _wispPrev = new THREE.Vector3();
+  const _wispNext = new THREE.Vector3();
+  const _wispTan = new THREE.Vector3();
+  const _wispToCam = new THREE.Vector3();
+  const _wispSide = new THREE.Vector3();
+  const _wispPts = Array.from({ length: WISP_SEGS + 1 }, () => new THREE.Vector3());
+
+  // idle surprises
+  let idleClock = 0;
+  let nextIdleEvent = 5.5;
+  let danceTarget = 0;
+  let danceAmt = 0;
+  let danceLeft = 0;
+  let sproutLeft = 0;
+  const sproutGrow = { x: 0, v: 0 };
+  const sproutOpen = { x: 0, v: 0 };
+  let sproutKey = '';
+  let moteBoost = 0;
+  const sproutLean = new THREE.Vector2(0, 0);
+
+  function snapWakeToCore(hoverY) {
+    _coreWorld.set(group.position.x, group.position.y + hoverY, group.position.z);
+    for (let k = 0; k < WAKE_COUNT; k++) {
+      wakeWorld[k].copy(_coreWorld);
+      wakeVel[k].set(0, 0, 0);
+      wakeLocal[k].set(0, hoverY, 0);
+    }
+    wakeInitialized = true;
+  }
+
+  function sampleWakeLocal(t, out) {
+    const f = Math.max(0, Math.min(1, t)) * (WAKE_COUNT - 1);
+    const i0 = Math.min(WAKE_COUNT - 2, Math.floor(f));
+    const frac = f - i0;
+    const p0 = wakeLocal[i0];
+    const p1 = wakeLocal[i0 + 1];
+    out.set(
+      p0.x + (p1.x - p0.x) * frac,
+      p0.y + (p1.y - p0.y) * frac,
+      p0.z + (p1.z - p0.z) * frac,
+    );
+    return out;
+  }
+
+  function updateWake(dt, ctx, hoverY, massScale, glideAmt) {
+    _coreWorld.set(group.position.x, group.position.y + hoverY, group.position.z);
+    if (!wakeInitialized || wakeWorld[0].distanceToSquared(_coreWorld) > 16.0) {
+      snapWakeToCore(hoverY);
+      return;
+    }
+
+    const activeHover = 1 - idlePile;
+    const steps = 4;
+    const h = dt / steps;
+    const a0 = 1 - Math.exp(-42 * h);
+    const stopSoften = 1 + (1 - smoothSpdNorm) * 0.85 * (1 - idlePile);
+    const tauBase = (0.004 + 0.048 * config.tailLength) * massScale * stopSoften * (1 - idlePile * 0.45);
+    const stepDrop = 0.007 * (1 - glideAmt * 0.65) * activeHover;
+    const isJumpAir = !!ctx.isJumping;
+    const jumpVy = ctx.jumpVel ?? 0;
+    const tailReact = Math.max(0.0, config.tailJumpReact);
+    const inertiaWeight = Math.max(0.15, 1.35 - tailReact * 0.75);
+
+    for (let step = 0; step < steps; step++) {
+      wakeWorld[0].lerp(_coreWorld, a0);
+
+      for (let k = 1; k < WAKE_COUNT; k++) {
+        const prev = wakeWorld[k - 1];
+        const cur = wakeWorld[k];
+        const tFrac = k / (WAKE_COUNT - 1);
+
+        const tauXZ = Math.max(0.012, tauBase * (k === 1 ? 0.72 : 0.88 + 0.24 * tFrac));
+        const alphaXZ = 1 - Math.exp(-h / tauXZ);
+        cur.x += (prev.x - cur.x) * alphaXZ;
+        cur.z += (prev.z - cur.z) * alphaXZ;
+
+        const inertiaOffset = isJumpAir
+          ? -jumpVy * 0.018 * (0.25 + 0.75 * tFrac) * inertiaWeight
+          : 0;
+        const targetY = Math.max(0.05, prev.y - stepDrop + inertiaOffset);
+        const jumpLagMult = isJumpAir
+          ? 1.0 + (1.5 - Math.min(1.5, tailReact)) * (1.2 + 1.4 * tFrac)
+          : 1.0;
+        const tauY = Math.max(0.018, (0.032 + k * 0.0035) * jumpLagMult * (1 - idlePile * 0.45));
+        const alphaY = 1 - Math.exp(-h / tauY);
+        cur.y = Math.max(0.05, cur.y + (targetY - cur.y) * alphaY);
+      }
+    }
+
+    wakeLocal[0].copy(wakeWorld[0]).sub(group.position);
+    for (let k = 1; k < WAKE_COUNT; k++) {
+      const tFrac = k / (WAKE_COUNT - 1);
+      const pW = wakeWorld[k - 1];
+      const cW = wakeWorld[k];
+      let sdx = pW.x - cW.x;
+      let sdz = pW.z - cW.z;
+      const sdLen = Math.hypot(sdx, sdz);
+      if (sdLen > 0.002) {
+        sdx /= sdLen;
+        sdz /= sdLen;
+      } else {
+        sdx = smoothVx;
+        sdz = smoothVz;
+      }
+      const waveLat =
+        (Math.sin(clock * 2.7 - k * 0.68) * 0.65 + Math.sin(clock * 1.35 - k * 0.38 + 1.4) * 0.35) *
+        (0.018 + 0.085 * smoothSpdNorm) *
+        tFrac *
+        config.amorphAmp *
+        activeHover;
+      const waveVert =
+        Math.cos(clock * 2.2 - k * 0.58 + 0.7) *
+        (0.010 + 0.032 * smoothSpdNorm) *
+        tFrac *
+        config.amorphAmp *
+        activeHover;
+
+      wakeLocal[k].set(
+        cW.x - group.position.x - sdz * waveLat,
+        Math.max(0.04 - group.position.y, cW.y - group.position.y + waveVert),
+        cW.z - group.position.z + sdx * waveLat,
+      );
+    }
+  }
+
+  function updateWindWisps(ctx, hoverY, massScale, glideAmt, energy) {
+    const e = energy * (1 - idlePile * 0.88) * config.windWisps;
+    windWispsMesh.visible = e > 0.015 && assembleProg > 0.65;
+    wispMat.uniforms.uTime.value = clock;
+    wispMat.uniforms.uEnergy.value = e;
+    wispMat.uniforms.uNightMix.value = ctx.nightMix;
+    if (!windWispsMesh.visible) return;
+
+    const cp = ctx.camPos;
+    const camLocalX = cp ? cp.x - group.position.x : 0;
+    const camLocalY = cp ? cp.y - group.position.y : 2;
+    const camLocalZ = cp ? cp.z - group.position.z : 4;
+
+    const baseHw = (0.022 + 0.018 * Math.min(1.2, e)) * (1 + glideAmt * 0.45);
+    for (let r = 0; r < WISP_COUNT; r++) {
+      const baseV = r * vertsPerWisp;
+      const rAng0 = (r / WISP_COUNT) * Math.PI * 2;
+      for (let i = 0; i <= WISP_SEGS; i++) {
+        const s = i / WISP_SEGS;
+        sampleWakeLocal(s, _wispCenter);
+        const ang = rAng0 + clock * (1.35 + r * 0.18) - s * (1.8 + smoothSpdNorm * 2.2);
+        const rad = (0.19 + 0.14 * Math.sin(Math.PI * s) * (1 - 0.45 * s)) * massScale * (1 + glideAmt * 0.62);
+        let px = _wispCenter.x + Math.cos(ang) * rad;
+        let py = _wispCenter.y + 0.12 * massScale * (1 - s * 0.7) + Math.sin(ang * 1.5 + s * 3.0) * 0.08 * massScale;
+        let pz = _wispCenter.z + Math.sin(ang) * rad;
+
+        if (danceAmt > 0.02) {
+          const dAng = rAng0 + dancePhase * 2.2 + s * 5.2;
+          const dRad = (0.16 + 0.36 * s * s) * massScale;
+          const dx = Math.cos(dAng) * dRad;
+          const dy = (0.16 + s * 1.48) * massScale;
+          const dz = Math.sin(dAng) * dRad;
+          px = THREE.MathUtils.lerp(px, dx, danceAmt);
+          py = THREE.MathUtils.lerp(py, dy, danceAmt);
+          pz = THREE.MathUtils.lerp(pz, dz, danceAmt);
+        }
+        _wispPts[i].set(px, Math.max(0.03, py), pz);
+      }
+
+      for (let i = 0; i <= WISP_SEGS; i++) {
+        const s = i / WISP_SEGS;
+        const pPrev = _wispPts[Math.max(0, i - 1)];
+        const pCur = _wispPts[i];
+        const pNext = _wispPts[Math.min(WISP_SEGS, i + 1)];
+        _wispTan.subVectors(pNext, pPrev);
+        if (_wispTan.lengthSq() < 1e-6) _wispTan.set(0, 1, 0);
+        else _wispTan.normalize();
+
+        _wispToCam.set(camLocalX - pCur.x, camLocalY - pCur.y, camLocalZ - pCur.z);
+        _wispSide.crossVectors(_wispTan, _wispToCam);
+        if (_wispSide.lengthSq() < 1e-6) _wispSide.set(1, 0, 0);
+        else _wispSide.normalize();
+
+        const hw = Math.sin(Math.PI * s) * baseHw;
+        const idx0 = (baseV + i * 2) * 3;
+        const idx1 = idx0 + 3;
+        wispPosArr[idx0 + 0] = pCur.x - _wispSide.x * hw;
+        wispPosArr[idx0 + 1] = pCur.y - _wispSide.y * hw;
+        wispPosArr[idx0 + 2] = pCur.z - _wispSide.z * hw;
+        wispPosArr[idx1 + 0] = pCur.x + _wispSide.x * hw;
+        wispPosArr[idx1 + 1] = pCur.y + _wispSide.y * hw;
+        wispPosArr[idx1 + 2] = pCur.z + _wispSide.z * hw;
+      }
+    }
+    wispPosAttr.needsUpdate = true;
+  }
+
+  function setAllLeafColors(lightHex, midHex, shadowHex) {
+    cL.set(lightHex);
+    cM.set(midHex);
+    cS.set(shadowHex);
+    for (let i = 0; i < MAX_LEAVES; i++) {
+      const i3 = i * 3;
+      aColLight[i3 + 0] = cL.r; aColLight[i3 + 1] = cL.g; aColLight[i3 + 2] = cL.b;
+      aColMid[i3 + 0] = cM.r; aColMid[i3 + 1] = cM.g; aColMid[i3 + 2] = cM.b;
+      aColShadow[i3 + 0] = cS.r; aColShadow[i3 + 1] = cS.g; aColShadow[i3 + 2] = cS.b;
+    }
+    attrColL.needsUpdate = true;
+    attrColM.needsUpdate = true;
+    attrColS.needsUpdate = true;
+    pileShadowMat.uniforms.uShadowCol.value.copy(cS);
+  }
+
+  function paintNewLeafSlots(palKey, fromIdx, toIdx) {
+    const start = Math.max(0, Math.floor(fromIdx));
+    const end = Math.min(MAX_LEAVES, Math.ceil(toIdx));
+    if (end <= start) return;
+    const pal = BASE_PALETTES[palKey] || BASE_PALETTES.heartland;
+    cL.set(pal.leafLightColor);
+    cM.set(pal.leafMidColor);
+    cS.set(pal.leafShadowColor);
+    for (let idx = start; idx < end; idx++) {
+      const i3 = idx * 3;
+      aColLight[i3 + 0] = cL.r; aColLight[i3 + 1] = cL.g; aColLight[i3 + 2] = cL.b;
+      aColMid[i3 + 0] = cM.r; aColMid[i3 + 1] = cM.g; aColMid[i3 + 2] = cM.b;
+      aColShadow[i3 + 0] = cS.r; aColShadow[i3 + 1] = cS.g; aColShadow[i3 + 2] = cS.b;
+    }
+    attrColL.needsUpdate = true;
+    attrColM.needsUpdate = true;
+    attrColS.needsUpdate = true;
+  }
+
+  function applyPalette(key) {
+    const pal = BASE_PALETTES[key] || BASE_PALETTES.heartland;
+    config.paletteKey = PALETTE_KEYS.includes(key) ? key : 'heartland';
+    config.leafLight = pal.leafLightColor;
+    config.leafMid = pal.leafMidColor;
+    config.leafShadow = pal.leafShadowColor;
+    setAllLeafColors(config.leafLight, config.leafMid, config.leafShadow);
+  }
+
+  function applyManualColors() {
+    setAllLeafColors(config.leafLight, config.leafMid, config.leafShadow);
+  }
+
+  function triggerAssemble() {
+    assembleProg = 0;
+    assembleTime = 0;
+    idlePile = 0;
+    forcePile = false;
+    assembleToPile = true;
+    danceTarget = 1;
+    danceAmt = Math.max(danceAmt, 0.75);
+    danceLeft = ASSEMBLE_DUR + 1.05;
+    moteBoost = 1;
+    sproutLeft = 0;
+  }
+
+  function setForcePile(v, snap = false) {
+    forcePile = !!v;
+    if (snap) {
+      assembleToPile = false;
+      danceTarget = 0;
+      danceAmt = 0;
+      danceLeft = 0;
+      idlePile = forcePile ? 1 : 0;
+    }
+  }
+
+  function triggerGust(strength = 1) {
+    gustEnv = Math.max(gustEnv, strength);
+    const a = Math.random() * Math.PI * 2;
+    gustDirX = Math.cos(a);
+    gustDirZ = Math.sin(a);
+    gustKick = Math.max(gustKick, strength);
+  }
+
+  function triggerDance() {
+    danceTarget = 1;
+    danceLeft = 3.4;
+    moteBoost = 1;
+  }
+
+  function triggerSprout() {
+    sproutLeft = 7 + Math.random() * 3;
+    moteBoost = Math.max(moteBoost, 0.6);
+  }
+
+  function sampleLeafScale(boost = 1) {
+    const sMin = Math.min(config.leafSizeMin, config.leafSizeMax);
+    const sMax = Math.max(config.leafSizeMin, config.leafSizeMax);
+    return THREE.MathUtils.lerp(sMin, sMax, Math.pow(Math.random(), 1.05)) * config.leafScale * boost;
+  }
+
+  function resetConfig() {
+    config.autoAbsorbColor = true;
+    config.leafCount = 280;
+    config.leafScale = 1.05;
+    config.leafSizeMin = 0.55;
+    config.leafSizeMax = 1.65;
+    config.hoverHeight = 0.42;
+    config.jumpDive = 0.65;
+    config.tailJumpReact = 0.35;
+    config.tailLength = 1.15;
+    config.windWisps = 1.0;
+    config.hollowness = 1.0;
+    config.swirlSpeed = 0.52;
+    config.amorphAmp = 0.76;
+    config.shedRate = 1.0;
+    config.pileHeight = 0.48;
+    config.playfulness = 1.0;
+    config.leafVariance = 1.0;
+    config.glow = 1.0;
+    applyPalette('heartland');
+  }
+
+  function shedColorHex() {
+    // Sample a leaf colour with a little jitter so the falling leaves are not clones
+    const sampleIdx = Math.floor(Math.random() * Math.min(MAX_LEAVES, Math.max(1, Math.floor(smoothCount)))) * 3;
+    _col.setRGB(aColMid[sampleIdx], aColMid[sampleIdx + 1], aColMid[sampleIdx + 2]);
+    const r = Math.random();
+    if (r < 0.28) _col.lerp(_colB.setRGB(aColLight[sampleIdx], aColLight[sampleIdx + 1], aColLight[sampleIdx + 2]), 0.55);
+    else if (r < 0.46) _col.lerp(_colB.setRGB(aColShadow[sampleIdx], aColShadow[sampleIdx + 1], aColShadow[sampleIdx + 2]), 0.45);
+    else if (r < 0.54) _col.multiply(_COL_WARM);
+    return `#${_col.getHexString()}`;
+  }
+
+  function updateSprout(dt, ctx, massScale) {
+    const piled = idlePile > 0.9 && assembleProg > 0.95;
+    if (sproutLeft > 0) {
+      sproutLeft -= dt;
+      if (!piled && !forcePile) sproutLeft = 0; // started moving: the sprout ducks back in
+    }
+    const want = sproutLeft > 0 ? 1 : 0;
+    const grew = sproutGrow.x;
+    if (want) {
+      springStep(sproutGrow, 1, 70, 8.5, dt); // underdamped: springs up with a little overshoot
+      springStep(sproutOpen, sproutGrow.x > 0.72 ? 1 : 0, 46, 6.2, dt); // leaves unfurl after the stem is up
+    } else {
+      springStep(sproutGrow, 0, 120, 21, dt);
+      springStep(sproutOpen, 0, 120, 20, dt);
+    }
+    if (grew < 0.5 && sproutGrow.x >= 0.5 && want) moteBoost = Math.max(moteBoost, 0.8);
+
+    const g = Math.max(0, sproutGrow.x);
+    const open = sproutOpen.x;
+    sprout.visible = g > 0.004;
+    if (!sprout.visible) return;
+
+    // Re-colour when the palette changed (cheap key check)
+    const key = config.leafLight + config.leafMid + config.leafShadow;
+    if (key !== sproutKey) {
+      sproutKey = key;
+      stemMat.uniforms.uMid.value.set(config.leafMid);
+      stemMat.uniforms.uShadow.value.set(config.leafShadow);
+      for (const m of sproutLeafMats) {
+        m.uniforms.uLight.value.set(config.leafLight);
+        m.uniforms.uMid.value.set(config.leafMid);
+      }
+    }
+    stemMat.uniforms.uNightMix.value = ctx.nightMix;
+    for (const m of sproutLeafMats) {
+      m.uniforms.uNightMix.value = ctx.nightMix;
+      m.uniforms.uGlow.value = config.glow;
+    }
+
+    // It looks at the camera: stem leans toward it, leaves spread sideways so both stay visible
+    const cp = ctx.camPos;
+    let cx = 0;
+    let cz = 1;
+    if (cp) {
+      cx = cp.x - group.position.x;
+      cz = cp.z - group.position.z;
+      const l = Math.hypot(cx, cz) || 1;
+      cx /= l;
+      cz /= l;
+    }
+    const tiltPulse = Math.pow(Math.max(0, Math.sin(clock * 0.55 + 1.3)), 6); // now and then it tilts its head
+    const swayA = Math.sin(clock * 1.7) * 0.022 + Math.sin(clock * 0.6) * 0.03;
+    const swayB = Math.cos(clock * 1.3) * 0.02;
+    const lean = (0.075 + 0.03 * Math.sin(clock * 0.9)) * g * massScale;
+    const tx = cx * lean + -cz * (swayA + tiltPulse * 0.085) + gustDirX * gustEnv * 0.11 + swayB * cx;
+    const tz = cz * lean + cx * (swayA + tiltPulse * 0.085) + gustDirZ * gustEnv * 0.11 + swayB * cz;
+    sproutLean.x += (tx - sproutLean.x) * Math.min(1, dt * 7);
+    sproutLean.y += (tz - sproutLean.y) * Math.min(1, dt * 7);
+
+    const baseY = 0.2 * massScale;
+    const H = 0.62 * g * massScale;
+    sprout.position.set(0, baseY, 0);
+    stemMat.uniforms.uH.value = Math.max(0.001, H);
+    stemMat.uniforms.uBend.value.set(sproutLean.x, sproutLean.y);
+    stemMesh.scale.set(Math.max(0.4, g), 1, Math.max(0.4, g));
+
+    _tan.set(sproutLean.x * 2, Math.max(0.001, H), sproutLean.y * 2).normalize();
+    _qA.setFromUnitVectors(_axY, _tan); // align leaves with the stem tip
+
+    // Rotation about Y that sends +X to (-cz, cx): leaf A points perpendicular to the camera ray
+    const perp = Math.atan2(-cx, -cz);
+    const o = Math.max(0, Math.min(1.2, open));
+    const spread = (1 - Math.min(1, o)) * 0.55;
+    const tiltA = THREE.MathUtils.lerp(1.28, 0.26, Math.min(1.12, o)) - tiltPulse * 0.14;
+    const leafSize = config.leafScale * (0.14 + 0.92 * Math.min(1.15, o)) * 1.08 * massScale;
+
+    const place = (mesh, yaw, tilt, scale) => {
+      _qB.setFromAxisAngle(_axY, yaw);
+      _qC.setFromAxisAngle(_axZ, tilt);
+      _qD.copy(_qA).multiply(_qB).multiply(_qC).multiply(_qFlat);
+      mesh.quaternion.copy(_qD);
+      mesh.position.set(sproutLean.x, H, sproutLean.y);
+      mesh.scale.setScalar(Math.max(0.0001, scale));
+      mesh.visible = scale > 0.01;
+    };
+    place(sproutLeaves[0], perp + spread, tiltA, leafSize);
+    place(sproutLeaves[1], perp + Math.PI - spread, tiltA + 0.05 + Math.sin(clock * 1.9) * 0.04, leafSize * 0.96);
+    place(sproutLeaves[2], perp - 0.55 + Math.sin(clock * 0.8) * 0.15, 1.12 - 0.2 * Math.min(1, o) + Math.sin(clock * 2.3) * 0.05, leafSize * 0.55);
+  }
+
+  return {
+    id: 'konoha',
+    name: 'Konoha',
+    groupName: 'Tinh Linh Lá Cây',
+    tagline: 'Đám lá sống động được luồng khí nâng bay — uốn đuôi mềm mại, lướt dù và chảy tràn khi đáp đất',
+    description: 'Khi đứng yên sẽ lặng dần rồi xếp thành đống lá tự nhiên có vài chiếc lá tự do bay lượn quanh. Lúc di chuyển, luồng gió cuốn bổng cả khối lá lên cách mặt đất, kéo theo dải đuôi lá uốn cong theo quỹ đạo thực và những vệt gió màu nước mảnh. Giữ Space khi rơi để bung dù lá lướt êm; chạm đất lá sẽ chảy xòe nhẹ ra xung quanh trước khi gom xoáy lại.',
+    hasLeaves: true,
+    hasNoFace: true,
+    noRigidTurn: true,
+    config,
+    applyPalette,
+    applyManualColors,
+    triggerAssemble,
+    setForcePile,
+    triggerGust,
+    triggerDance,
+    triggerSprout,
+    resetConfig,
+    getHoverHeight() {
+      return Math.max(0, hoverSpring.x);
+    },
+    getLandSpill() {
+      return Math.max(0, landSpillSpring.x);
+    },
+    getIdlePile() {
+      return idlePile;
+    },
+    getDanceAmt() {
+      return danceAmt;
+    },
+    getWakeLength() {
+      let len = 0;
+      for (let k = 1; k < WAKE_COUNT; k++) {
+        len += wakeLocal[k].distanceTo(wakeLocal[k - 1]);
+      }
+      return len;
+    },
+    getWakeTipLocal() {
+      const tip = wakeLocal[WAKE_COUNT - 1];
+      return { x: tip.x, y: tip.y, z: tip.z };
+    },
+    getWakeTipWorld() {
+      const tip = wakeWorld[WAKE_COUNT - 1];
+      return { x: tip.x, y: tip.y, z: tip.z };
+    },
+    getWakeYProfile() {
+      return [wakeLocal[0].y, wakeLocal[4].y, wakeLocal[WAKE_COUNT - 1].y];
+    },
+    getLeafColor(idx) {
+      const i = Math.max(0, Math.min(MAX_LEAVES - 1, Math.floor(idx)));
+      const i3 = i * 3;
+      return [aColMid[i3 + 0], aColMid[i3 + 1], aColMid[i3 + 2]];
+    },
+    getActiveLeafCount() {
+      return Math.max(MIN_LEAVES, smoothCount);
+    },
+    getMinResource() {
+      return Math.min(0.95, MIN_LEAVES / Math.max(MIN_LEAVES, config.leafCount));
+    },
+    group,
+    update(dt, ctx) {
+      clock += dt;
+      const WALK_REF_SPEED = 3.4;
+      const rawSpdNorm = Math.min(1, ctx.speed / WALK_REF_SPEED);
+      const rawSprint = Math.max(0, Math.min(1, (ctx.speed - 3.0) / 2.6));
+      const mass = ctx.resource ?? 1;
+      const playful = Math.max(0.05, config.playfulness);
+
+      if (assembleProg < 1) {
+        assembleTime += dt;
+        assembleProg = Math.min(1, assembleTime / ASSEMBLE_DUR);
+      }
+
+      const spdRate = rawSpdNorm > smoothSpdNorm ? 4.8 : 2.6;
+      smoothSpdNorm += (rawSpdNorm - smoothSpdNorm) * (1 - Math.exp(-dt * spdRate));
+      const sprintRate = rawSprint > smoothSprint ? 3.2 : 2.8;
+      smoothSprint += (rawSprint - smoothSprint) * (1 - Math.exp(-dt * sprintRate));
+
+      if (ctx.speed > 0.12) {
+        forcePile = false;
+        const nx = (ctx.velX ?? 0) / ctx.speed;
+        const nz = (ctx.velZ ?? 0) / ctx.speed;
+        const vEase = Math.min(1, dt * 4.5);
+        smoothVx += (nx - smoothVx) * vEase;
+        smoothVz += (nz - smoothVz) * vEase;
+        const sl = Math.hypot(smoothVx, smoothVz) || 1;
+        smoothVx /= sl;
+        smoothVz /= sl;
+      }
+
+      if ((assembleTime > 0.35 && ctx.speed > 0.35) || ctx.isJumping) {
+        assembleToPile = false;
+        danceLeft = 0;
+        danceTarget = 0;
+      }
+
+      if (ctx.isJumping) {
+        forcePile = false;
+      }
+
+      const dVx = smoothVx - prevVx;
+      const dVz = smoothVz - prevVz;
+      prevVx = smoothVx;
+      prevVz = smoothVz;
+      bankX += (dVx * 4.5 - bankX) * Math.min(1, dt * 5.0);
+      bankZ += (dVz * 4.5 - bankZ) * Math.min(1, dt * 5.0);
+
+      // 2-Phase Idle: Phase 1 (0..1.55s) calm low hover -> Phase 2 (>1.55s) staggered settle into dense mound
+      // Also settles directly into mound after Assemble -> Whirlwind finishes
+      const wasPiled = idlePile > 0.18;
+      const assembleReadyPile = assembleToPile && assembleProg >= 0.90 && danceTarget === 0;
+      const wantPile = !ctx.isJumping && (forcePile || assembleReadyPile || (assembleProg >= 0.98 && rawSpdNorm < 0.04 && (ctx.idleTime ?? 0) > 1.55));
+      if (wantPile) {
+        idlePile = Math.min(1, idlePile + dt * (assembleReadyPile ? 0.72 : 0.62));
+        if (assembleToPile && idlePile >= 0.99 && danceAmt < 0.05) {
+          assembleToPile = false;
+        }
+      } else {
+        if (wasPiled && ctx.speed > 0.12 && takeoffSpring.x < 0.15) {
+          takeoffSpring.v += 2.6;
+        }
+        const dropRate = ctx.isJumping ? 3.4 : 2.1;
+        idlePile = Math.max(0, idlePile - dt * dropRate);
+      }
+
+      // Take-off, Glide, Landing Spill, Hover height springs
+      if (ctx.isJumping && !wasJumping) {
+        takeoffSpring.v += 3.2;
+      }
+      if (ctx.justLanded) {
+        const impact = Math.min(1.5, Math.max(0.35, ctx.landImpact ?? 0.75));
+        landSpillSpring.v += 5.5 + 4.5 * impact;
+        hoverSpring.v -= 2.8 * impact;
+      }
+
+      springStep(takeoffSpring, 0, 52, 9.5, dt);
+      springStep(glideOpenSpring, ctx.isGliding ? 1 : 0, 38, 7.5, dt);
+      springStep(landSpillSpring, 0, 42, 6.2, dt);
+
+      const moveBlend = Math.min(1, smoothSpdNorm * 2.2);
+      const runHoverBoost = 1.0 + smoothSprint * 0.28;
+      const hoverBob = Math.sin(clock * 2.2) * 0.032 + Math.sin(clock * 3.9 + 1.1) * 0.015;
+      const idlePhase1Target = config.hoverHeight * 0.42 + Math.sin(clock * 1.45) * 0.024;
+      const movingHoverTarget = config.hoverHeight * runHoverBoost + hoverBob;
+      let hoverTarget = THREE.MathUtils.lerp(idlePhase1Target, movingHoverTarget, moveBlend);
+      if (wantPile || assembleToPile) hoverTarget = 0;
+      else if (ctx.isJumping) hoverTarget = Math.max(hoverTarget, config.hoverHeight * 0.75);
+      hoverTarget *= 1 - idlePile;
+
+      springStep(hoverSpring, hoverTarget, 34, 8.2, dt);
+      const hoverY = Math.max(0, hoverSpring.x);
+
+      const jumpTargetSquash = ctx.isJumping
+        ? 1 + Math.max(-0.12, Math.min(0.24, (ctx.jumpVel ?? 0) * 0.038))
+        : 1 - Math.sin(flutterPhase * 1.6) * 0.035 * smoothSpdNorm - Math.max(0, landSpillSpring.x) * 0.16;
+      springStep(jumpStretchSpring, jumpTargetSquash, 64, 9.2, dt);
+
+      // ---- Idle surprises: after a while resting, Konoha does something unexpected ----
+      if (idlePile > 0.92) {
+        idleClock += dt;
+        if (idleClock >= nextIdleEvent && danceTarget === 0 && sproutLeft <= 0) {
+          const r = Math.random();
+          if (r < 0.58) triggerSprout();
+          else triggerDance();
+          nextIdleEvent = idleClock + (9 + Math.random() * 8) / playful;
+        }
+      } else {
+        idleClock = 0;
+        nextIdleEvent = (4.5 + Math.random() * 3.5) / playful;
+      }
+
+      if (danceLeft > 0) {
+        danceLeft -= dt;
+        if (danceLeft <= 0) {
+          danceTarget = 0;
+          // The whirl lets go: a handful of leaves drift off and settle around it
+          if (ctx.trails) {
+            for (let k = 0; k < 9; k++) {
+              const ang = Math.random() * Math.PI * 2;
+              const rad = 0.15 + Math.random() * 0.25;
+              ctx.trails.spawnLeaf(
+                group.position.x + Math.cos(ang) * rad,
+                0.55 + Math.random() * 0.8,
+                group.position.z + Math.sin(ang) * rad,
+                Math.cos(ang) * (0.6 + Math.random() * 0.6) - Math.sin(ang) * 0.5,
+                0.25 + Math.random() * 0.4,
+                Math.sin(ang) * (0.6 + Math.random() * 0.6) + Math.cos(ang) * 0.5,
+                shedColorHex(),
+                sampleLeafScale(0.95),
+              );
+            }
+          }
+        }
+      }
+      if (ctx.speed > 0.3 && !assembleToPile) {
+        danceLeft = 0;
+        danceTarget = 0;
+      }
+      danceAmt += (danceTarget - danceAmt) * Math.min(1, dt * (danceTarget > danceAmt ? 3.2 : 1.15));
+      if (danceAmt < 0.001 && danceTarget === 0) danceAmt = 0;
+      dancePhase += dt * (1.4 + danceAmt * 1.6);
+      moteBoost = Math.max(0, moteBoost - dt * 0.45);
+
+      // ---- Gust ----
+      nextAutoGust -= dt;
+      if (nextAutoGust <= 0) {
+        triggerGust(0.55);
+        nextAutoGust = 5.0 + Math.random() * 4.5;
+      }
+      gustEnv = Math.max(0, gustEnv - dt * 0.75);
+
+      const activeSwirlRate = config.swirlSpeed * (0.55 + 0.65 * smoothSpdNorm) * (1 - idlePile * 0.90);
+      swirlPhase += dt * activeSwirlRate;
+      flutterPhase += dt * (1.35 + smoothSpdNorm * 1.35 + gustEnv * 0.85 + Math.max(0, glideOpenSpring.x) * 0.40) * (1 - idlePile * 0.68);
+
+      // Breathing: slow inhale/exhale on the whole mass
+      const breath = Math.sin(clock * 1.15) * (0.012 + 0.015 * idlePile);
+      const minMass = Math.min(0.95, MIN_LEAVES / Math.max(MIN_LEAVES, config.leafCount));
+      const massScale = (0.48 + 0.56 * Math.sqrt(Math.max(0.02, mass))) * (1 + breath);
+      const targetCount = Math.max(MIN_LEAVES, config.leafCount * mass);
+      smoothCount += (targetCount - smoothCount) * Math.min(1, dt * 3.0);
+
+      const glideOpen = Math.max(0, Math.min(1.15, glideOpenSpring.x));
+      const landSpill = Math.max(0, landSpillSpring.x);
+      const takeoff = Math.max(0, takeoffSpring.x);
+      const jumpVy = ctx.jumpVel ?? 0;
+      const launchLift = ctx.isJumping ? Math.max(0, Math.min(1, (jumpVy - 1.8) / 3.7)) : 0;
+      const diveArc = ctx.isJumping ? Math.max(0, Math.min(1, (2.6 - jumpVy) / 6.8)) : 0;
+      const targetDive = ctx.isJumping
+        ? (diveArc * config.jumpDive - launchLift * 0.22) * (1 - glideOpen * 0.75)
+        : 0;
+      jumpDiveAmt += (targetDive - jumpDiveAmt) * (1 - Math.exp(-dt * (ctx.isJumping ? 9.0 : 7.5)));
+      const idleStir = Math.max(0, (idlePile - 0.72) / 0.28) * (1 - danceAmt) * Math.min(1.0, playful);
+
+      updateWake(dt, ctx, hoverY, massScale, glideOpen);
+
+      const aeroEnergy = Math.min(1.30, smoothSpdNorm * 0.85 + glideOpen * 0.85 + gustEnv * 0.50 + danceAmt * 0.95 + (ctx.isJumping ? 0.30 : 0) + landSpill * 0.20);
+      updateWindWisps(ctx, hoverY, massScale, glideOpen, aeroEnergy);
+
+      const lu = leafMat.uniforms;
+      lu.uSwirlPhase.value = swirlPhase;
+      lu.uFlutterPhase.value = flutterPhase;
+      lu.uAssemble.value = assembleProg;
+      lu.uIdlePile.value = idlePile;
+      lu.uPileHeight.value = config.pileHeight * (1 + Math.sin(clock * 1.15 + 0.6) * 0.045 * idlePile);
+      lu.uIdleStir.value = idleStir;
+      lu.uGust.value = gustEnv;
+      lu.uGustDir.value.set(gustDirX, gustDirZ);
+      lu.uActiveCount.value = smoothCount;
+      lu.uLeafScale.value = config.leafScale;
+      lu.uLeafSizeMin.value = config.leafSizeMin;
+      lu.uLeafSizeMax.value = config.leafSizeMax;
+      lu.uHollowness.value = config.hollowness;
+      lu.uAmorphAmp.value = config.amorphAmp;
+      lu.uSpeedNorm.value = smoothSpdNorm;
+      lu.uVelXZ.value.set(smoothVx, smoothVz);
+      lu.uTurnBank.value.set(bankX, bankZ);
+      lu.uMassScale.value = massScale;
+      lu.uSquash.value = Math.max(0.65, jumpStretchSpring.x);
+      lu.uTakeoff.value = takeoff;
+      lu.uJumpDive.value = jumpDiveAmt;
+      lu.uGlideOpen.value = glideOpen;
+      lu.uLandSpill.value = landSpill;
+      lu.uDance.value = danceAmt;
+      lu.uDancePhase.value = dancePhase;
+      lu.uNightMix.value = ctx.nightMix;
+      lu.uVariance.value = config.leafVariance;
+      lu.uGlow.value = config.glow;
+
+      // Motes
+      const mu = moteMat.uniforms;
+      mu.uTime.value = clock;
+      mu.uMass.value = massScale;
+      mu.uHoverY.value = hoverY;
+      mu.uActive.value = Math.min(1, (0.28 + 0.5 * ctx.nightMix + moteBoost * 0.3 + glideOpen * 0.15) * Math.min(1.4, config.glow) * (0.35 + 0.65 * mass));
+      mu.uGust.value = gustEnv;
+      mu.uSpeedNorm.value = smoothSpdNorm;
+      mu.uVelXZ.value.set(smoothVx, smoothVz);
+      mu.uBoost.value = moteBoost;
+      mu.uNight.value = ctx.nightMix;
+      mu.uPx.value = 26 * Math.min(2, window.devicePixelRatio || 1);
+      motes.visible = assembleProg > 0.7;
+
+      // Inner dark dome shadow bed (strictly when settled in pile)
+      const innerAlpha = Math.max(0, Math.min(1, (idlePile - 0.42) / 0.45)) * (1 - Math.min(1, danceAmt * 1.4)) * (1 - Math.min(1, landSpill * 2.0));
+      pileShadowMesh.visible = innerAlpha > 0.01 && assembleProg > 0.85 && hoverY < 0.08;
+      if (pileShadowMesh.visible) {
+        const sR = massScale * 0.78;
+        const sH = (config.pileHeight / 0.48) * massScale * 0.65 * innerAlpha;
+        pileShadowMesh.scale.set(sR, Math.max(0.001, sH), sR);
+        pileShadowMat.uniforms.uAlpha.value = innerAlpha * 0.90;
+        pileShadowMat.uniforms.uNightMix.value = ctx.nightMix;
+      }
+
+      updateSprout(dt, ctx, massScale);
+
+      if (ctx.trails) {
+        ctx.trails.setDisturber?.(group.position.x, group.position.z, ctx.velX ?? 0, ctx.velZ ?? 0, rawSpdNorm);
+        if (gustKick > 0) {
+          ctx.trails.gust?.(group.position.x, group.position.z, gustDirX, gustDirZ, gustKick);
+          gustKick = 0;
+        }
+      }
+
+      // Jump: only kick up ground leaves if taking off close to the ground
+      const canShedExtra = targetCount > MIN_LEAVES + 0.5;
+      if (ctx.isJumping && !wasJumping && ctx.trails && canShedExtra && (hoverY < 0.26 || idlePile > 0.25)) {
+        for (let k = 0; k < 6; k++) {
+          const ang = (k / 6) * Math.PI * 2 + Math.random() * 0.5;
+          ctx.trails.spawnLeaf(
+            group.position.x + Math.cos(ang) * 0.22,
+            0.08 + Math.random() * 0.08,
+            group.position.z + Math.sin(ang) * 0.22,
+            Math.cos(ang) * 0.45 - Math.sin(ang) * 0.55,
+            0.95 + Math.random() * 0.45,
+            Math.sin(ang) * 0.45 + Math.cos(ang) * 0.55,
+            shedColorHex(),
+            sampleLeafScale(0.92),
+          );
+        }
+      }
+      wasJumping = !!ctx.isJumping;
+
+      // Landing spill: leaves flow and scatter outward across the grass/water around impact
+      if (ctx.justLanded && ctx.trails && canShedExtra) {
+        const impact = Math.min(1.5, Math.max(0.35, ctx.landImpact ?? 0.75));
+        if (ctx.trails.spawnLandingSpill) {
+          ctx.trails.spawnLandingSpill(
+            group.position.x,
+            group.position.z,
+            ctx.velX ?? 0,
+            ctx.velZ ?? 0,
+            impact,
+            shedColorHex,
+            () => sampleLeafScale(0.95),
+          );
+        } else {
+          for (let k = 0; k < 7; k++) {
+            const ang = (k / 7) * Math.PI * 2 + Math.random() * 0.8;
+            ctx.trails.spawnLeaf(
+              group.position.x + Math.cos(ang) * 0.25,
+              0.16 + Math.random() * 0.14,
+              group.position.z + Math.sin(ang) * 0.25,
+              Math.cos(ang) * 1.25,
+              0.45 + Math.random() * 0.35,
+              Math.sin(ang) * 1.25,
+              shedColorHex(),
+              sampleLeafScale(0.95),
+            );
+          }
+          ctx.trails.ripple?.(group.position.x, group.position.z, 0.9);
+        }
+      }
+
+      // Shed botanical leaves along the curved wake while moving or gliding (down to MIN_LEAVES = 16)
+      shedTimer -= dt;
+      if (assembleProg > 0.75 && (rawSpdNorm > 0.14 || ctx.isGliding) && mass > minMass + 0.001 && !ctx.nearTree && shedTimer <= 0) {
+        const rate = Math.max(0.2, config.shedRate);
+        shedTimer = ((ctx.isRunning ? 0.095 : ctx.isGliding ? 0.13 : 0.17) / rate) * (0.55 + Math.random() * 0.95);
+        const backX = -smoothVx;
+        const backZ = -smoothVz;
+        const wakeTail = wakeWorld[WAKE_COUNT - 1];
+        const spawnX = THREE.MathUtils.lerp(group.position.x + backX * 0.22, wakeTail.x, 0.45) + (Math.random() - 0.5) * 0.30;
+        const spawnY = Math.max(0.18, hoverY + ctx.jumpHeight + Math.random() * 0.36);
+        const spawnZ = THREE.MathUtils.lerp(group.position.z + backZ * 0.22, wakeTail.z, 0.45) + (Math.random() - 0.5) * 0.30;
+        ctx.trails.spawnLeaf(
+          spawnX,
+          spawnY,
+          spawnZ,
+          (ctx.velX ?? 0) * 0.22 + backX * 0.45 + (Math.random() - 0.5) * 0.38,
+          0.22 + Math.random() * 0.40,
+          (ctx.velZ ?? 0) * 0.22 + backZ * 0.45 + (Math.random() - 0.5) * 0.38,
+          shedColorHex(),
+          sampleLeafScale(0.95),
+        );
+      }
+
+      // Absorb newly added leaves up to max capacity without recoloring existing leaves
+      absorbTimer -= dt;
+      const maxCap = Math.min(MAX_LEAVES, Math.round(config.leafCount));
+      const targetInt = Math.min(maxCap, Math.max(MIN_LEAVES, Math.round(targetCount)));
+      if (targetInt < filledLeafTop) {
+        filledLeafTop = targetInt;
+      }
+      if (ctx.nearTree) {
+        if (targetInt > filledLeafTop) {
+          if (config.autoAbsorbColor) {
+            paintNewLeafSlots(ctx.nearTree.paletteKey, filledLeafTop, targetInt);
+          }
+          filledLeafTop = targetInt;
+        }
+        const hasRoom = mass < 0.998 && smoothCount < maxCap - 0.5;
+        if (hasRoom && absorbTimer <= 0) {
+          absorbTimer = 0.085;
+          const tree = ctx.nearTree;
+          const pal = BASE_PALETTES[tree.paletteKey] || BASE_PALETTES.heartland;
+          const startPos = new THREE.Vector3(
+            tree.x + (Math.random() - 0.5) * 1.4,
+            1.4 + Math.random() * 1.2,
+            tree.z + (Math.random() - 0.5) * 1.4,
+          );
+          ctx.trails.spawnAbsorbLeaf(
+            startPos,
+            (out) => out.set(group.position.x, group.position.y + hoverY * 0.7, group.position.z),
+            Math.random() < 0.45 ? pal.leafLightColor : pal.leafMidColor,
+            sampleLeafScale(1.05),
+          );
+        }
+      } else if (targetInt > filledLeafTop) {
+        filledLeafTop = targetInt;
+      }
+    },
+    reset() {
+      triggerAssemble();
+      smoothSprint = 0;
+      jumpDiveAmt = 0;
+      hoverSpring.x = config.hoverHeight * 0.45;
+      hoverSpring.v = 0;
+      takeoffSpring.x = 0;
+      takeoffSpring.v = 0;
+      glideOpenSpring.x = 0;
+      glideOpenSpring.v = 0;
+      landSpillSpring.x = 0;
+      landSpillSpring.v = 0;
+      jumpStretchSpring.x = 1;
+      jumpStretchSpring.v = 0;
+      snapWakeToCore(hoverSpring.x);
+      shedTimer = 0;
+      absorbTimer = 0;
+    },
+    dispose() {
+      baseLeafGeo.dispose();
+      instGeo.dispose();
+      leafMat.dispose();
+      leafTex.dispose();
+      wispGeo.dispose();
+      wispMat.dispose();
+      pileShadowGeo.dispose();
+      pileShadowMat.dispose();
+      stemGeo.dispose();
+      stemMat.dispose();
+      sproutLeafGeo.dispose();
+      for (const m of sproutLeafMats) m.dispose();
+      moteGeo.dispose();
+      moteMat.dispose();
+    },
+  };
+}
