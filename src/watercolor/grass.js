@@ -106,6 +106,7 @@ const VERTEX_SHADER = `
   uniform float uHeight;
   uniform vec2 uFocusXZ;
   uniform float uFadeRadius;
+  uniform float uFarThin;
   varying vec2 vUv;
   varying float vShade;
   varying float vSeed;
@@ -115,8 +116,16 @@ const VERTEX_SHADER = `
   ${painterlyWindGLSL()}
   void main() {
     vec2 root = aWorldPos.xz;
+    float distCenter = length(root - uFocusXZ);
+    float distNorm = distCenter / max(1.0, uFadeRadius);
+    float thinCut = mix(1.0, 0.34, smoothstep(0.48, 0.94, distNorm));
+    if (uFarThin > 0.5 && aSeed.x > thinCut) {
+      vGrowth = 0.0;
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      return;
+    }
     float edgeWob = sin(root.x * 0.85 + root.y * 0.65) * 0.72 + cos(root.x * 1.35 - root.y * 1.05) * 0.48;
-    float edgeFade = 1.0 - smoothstep(uFadeRadius - 2.4, uFadeRadius + 0.35, length(root - uFocusXZ) + edgeWob);
+    float edgeFade = 1.0 - smoothstep(uFadeRadius - 2.4, uFadeRadius + 0.35, distCenter + edgeWob);
     float finalGrowth = aGrowth * edgeFade;
     if (finalGrowth <= 0.002) {
       vGrowth = 0.0;
@@ -215,8 +224,8 @@ const FRAGMENT_SHADER = `
 `;
 
 export function createPainterlyGrass({ scene, world, wfc, daynight, forest, quality = 'high' }) {
-  const MAX_GRASS = quality === 'low' ? 22000 : quality === 'med' ? 44000 : 64000;
-  const MAX_FLOWERS = Math.max(2000, Math.round(MAX_GRASS / 7));
+  const MAX_GRASS = quality === 'low' ? 36000 : quality === 'med' ? 72000 : 120000;
+  const MAX_FLOWERS = Math.max(3000, Math.round(MAX_GRASS / 7));
   const BASE_CLUMPS_PER_TILE = quality === 'low' ? 140 : quality === 'med' ? 240 : 340;
 
   const settings = {
@@ -244,6 +253,7 @@ export function createPainterlyGrass({ scene, world, wfc, daynight, forest, qual
     uNightMix: { value: daynight && daynight.night ? 1 : 0 },
     uFocusXZ: { value: new THREE.Vector2(0, 0) },
     uFadeRadius: { value: (CONFIG.REVEAL_RADIUS - 0.55) * TILE_SIZE },
+    uFarThin: { value: 1.0 },
   };
 
   function makeLayer(isFlowers, maxCount) {
@@ -481,13 +491,33 @@ export function createPainterlyGrass({ scene, world, wfc, daynight, forest, qual
     }
   }
 
+  function effectiveGrassRadiusTiles() {
+    const vr = world.viewReach || {};
+    const bonus = (vr.fpBonus || 0) * 0.5 + (vr.zoomBonus || 0) * 0.5;
+    return Math.min(vr.reveal || 13.0, Math.max(2.0, (state.grassRenderRadius ?? 4.5) + bonus));
+  }
+
   function syncTiles(snap = false) {
     const tiles = world.activeTiles();
     const seen = new Set();
+    const vr = world.viewReach || {};
+    const grassRWorld = (effectiveGrassRadiusTiles() + 0.75) * TILE_SIZE;
+    const grassR2 = grassRWorld * grassRWorld;
+    const refX = vr.center ? vr.center.x : state.traveller.x;
+    const refZ = vr.center ? vr.center.z : state.traveller.z;
+    const px = state.traveller.x;
+    const pz = state.traveller.z;
 
     for (let i = 0; i < tiles.length; i++) {
       const rec = tiles[i];
       if (!rec.shown || rec.fold.progress <= 0.01) continue;
+      const wx = rec.cx * TILE_SIZE;
+      const wz = rec.cz * TILE_SIZE;
+      const dAx = wx - refX;
+      const dAz = wz - refZ;
+      const dPx = wx - px;
+      const dPz = wz - pz;
+      if (dAx * dAx + dAz * dAz > grassR2 && dPx * dPx + dPz * dPz > grassR2) continue;
       seen.add(rec.key);
       const targetG = snap ? (rec.fold.target === 1 ? 1 : 0) : Math.min(1, Math.max(0, rec.fold.progress));
       let entry = activeTiles.get(rec.key);
@@ -542,11 +572,14 @@ export function createPainterlyGrass({ scene, world, wfc, daynight, forest, qual
       sharedUniforms.uWindDir.value.copy(forest.getWindDir());
       sharedUniforms.uWindVariation.value = forest.settings.windVariation ?? 1.0;
     }
-    if (focusPos) {
+    const vr = world.viewReach || {};
+    if (vr.center) {
+      sharedUniforms.uFocusXZ.value.set(vr.center.x, vr.center.z);
+    } else if (focusPos) {
       sharedUniforms.uFocusXZ.value.set(focusPos.x, focusPos.z);
     }
-    const activeR = state.activeWorldRadius || (CONFIG.REVEAL_RADIUS * TILE_SIZE);
-    sharedUniforms.uFadeRadius.value = Math.max(4.5, activeR - 0.85);
+    sharedUniforms.uFadeRadius.value = Math.max(3.5, effectiveGrassRadiusTiles() * TILE_SIZE - 0.55);
+    sharedUniforms.uFarThin.value = state.grassFarThin !== false ? 1.0 : 0.0;
     sharedUniforms.uSize.value = settings.size;
     sharedUniforms.uHeight.value = settings.height;
     sharedUniforms.uDetail.value = settings.detail;

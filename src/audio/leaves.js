@@ -320,6 +320,8 @@ function buildLeafAgents(count = 48) {
 export function createLeafAudio({ audio }) {
   let initialized = false;
   let disposed = false;
+  let paused = false;
+  let volume = 0.85;
   let ctx = null;
   let master = null;
   let loopBuf = null;
@@ -848,8 +850,9 @@ export function createLeafAudio({ audio }) {
     const stepDt = Math.min(dt, 0.08);
     clock += stepDt;
     const now = ctx.currentTime;
-    const muted = !!audio.muted || ctx.state !== 'running';
-    master.gain.setTargetAtTime(muted ? 0 : 0.86, now, 0.04);
+    const mv = audio.masterVolume !== undefined ? audio.masterVolume : 1;
+    const muted = !!audio.muted || paused || volume <= 0.001 || mv <= 0.001 || ctx.state !== 'running';
+    master.gain.setTargetAtTime(muted ? 0 : 0.86 * volume * mv, now, 0.04);
     if (muted) return;
 
     const s = state || {};
@@ -1093,6 +1096,20 @@ export function createLeafAudio({ audio }) {
 
   return {
     update,
+    setVolume(v) {
+      volume = Math.max(0, Math.min(1, Number.isFinite(+v) ? +v : 0.85));
+      if (master && ctx) {
+        const mv = audio.masterVolume !== undefined ? audio.masterVolume : 1;
+        const muted = !!audio.muted || paused || volume <= 0.001 || mv <= 0.001 || ctx.state !== 'running';
+        master.gain.setTargetAtTime(muted ? 0 : 0.86 * volume * mv, ctx.currentTime, 0.04);
+      }
+    },
+    setPaused(p) {
+      paused = !!p;
+      if (master && ctx && paused) {
+        master.gain.setTargetAtTime(0, ctx.currentTime, 0.02);
+      }
+    },
     dispose() {
       disposed = true;
       for (const s of noiseSources) { try { s.stop(); } catch {} }

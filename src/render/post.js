@@ -56,7 +56,6 @@ uniform vec3 uFocusW;
 uniform vec3 uFadeA;
 uniform vec3 uFadeB;
 uniform vec4 uAtmos; // horizonMist, -, nightMix, enabled
-uniform vec4 uBookRim; // bookCentre.x, bookCentre.z, HW, HD
 uniform vec4 uCloud; // edgeCloudStrength, activeWorldRadius, time, fpFlag
 uniform vec4 uSky; // skyReveal, horizonShift, -, -
 float wcHash( vec2 p ) {
@@ -127,18 +126,12 @@ vec3 gradeWorld( vec3 col, vec2 uv, float z, float rawDepth ) {
     float outerStart = max( uGobo2.y, activeClear + 0.6 );
     float outerEnd = max( outerStart + 4.5, uGobo2.z );
     float radialFog = smoothstep( outerStart, outerEnd, distW + ( cFbm - 0.5 ) * 3.2 );
-    float edgeDist = min( uBookRim.z - abs( worldPos.x - uBookRim.x ), uBookRim.w - abs( worldPos.z - uBookRim.y ) );
-    float edgeWarp = ( cFbm - 0.5 ) * 4.4 + ( cBillow - 0.5 ) * 1.8;
-    float rimBand = 12.0;
-    float rimMask = 1.0 - smoothstep( 2.2, rimBand, edgeDist + edgeWarp );
-    float hardEdgeSeal = 1.0 - smoothstep( 1.2, 3.6, edgeDist + edgeWarp * 0.45 );
-    float paperEdgeFog = clamp( max( rimMask * clamp( uCloud.x, 0.0, 1.0 ), hardEdgeSeal * step( 0.05, uCloud.x ) ), 0.0, 1.0 );
-    float f = max( radialFog * uGobo2.w, paperEdgeFog );
+    float f = radialFog * uGobo2.w;
     f = f * f * ( 3.0 - 2.0 * f );
     gWorldFog = clamp( f, 0.0, 1.0 );
     vec3 targetFog = mix( mistHorizon, cloudLit, cPuff * clamp( uCloud.x, 0.0, 1.2 ) * smoothstep( 0.15, 0.85, f ) );
     outCol = mix( col, targetFog, gWorldFog );
-    float band = exp( -abs( wDir.y ) * 14.0 ) * smoothstep( 0.4, 1.0, f ) * uAtmos.x * 0.35 * max( uGobo2.w, paperEdgeFog );
+    float band = exp( -abs( wDir.y ) * 14.0 ) * smoothstep( 0.4, 1.0, f ) * uAtmos.x * 0.35 * uGobo2.w;
     outCol = mix( outCol, mistHorizon, clamp( band, 0.0, 0.8 ) );
   }
   return outCol;
@@ -354,9 +347,8 @@ uniform vec2 uTexel;       // full-res texel
 uniform vec4 uTone;        // exposure, contrast, saturation, shadow lift
 uniform vec3 uShadowTint;
 uniform vec4 uLens;        // vignette, grain, grain size, chroma (px)
-uniform vec4 uFx;          // bloom, ao on, rim strength, split
+uniform vec4 uFx;          // bloom, ao on, -, split
 uniform vec3 uAoTint;
-uniform vec3 uRimColor;
 uniform vec3 uSeed;        // frame seed, rim width px, view mode
 uniform float uSharpen;
 uniform vec3 uTint;
@@ -407,24 +399,6 @@ void main() {
       sharp *= mix( uAoTint, vec3( 1.0 ), ao );
     }
   #endif
-
-  // --- pale paper-core line where this pixel is the front side of a depth silhouette ---------------
-  // gold pass: two rings (inner axis taps + outer diagonal taps) give a smooth 2-3 px cream band instead of a 1 px
-  // dotted line; the depth step is relative to the view distance so far cards keep their rim; no block jitter.
-  float zfar = max( max( zl, zr ), max( zd, zu ) );
-  vec2 od = uTexel * rw * 1.55;
-  float zfar2 = max( max( viewZ( textureLod( tDepth, vUv + od, 0.0 ).r ), viewZ( textureLod( tDepth, vUv - od, 0.0 ).r ) ),
-    max( viewZ( textureLod( tDepth, vUv + vec2( od.x, - od.y ), 0.0 ).r ), viewZ( textureLod( tDepth, vUv + vec2( - od.x, od.y ), 0.0 ).r ) ) );
-  float zs = 0.0035 * z;
-  // fixer (round 3): uFx.z < 0 = DARK card edge - the cream band read as a white sticker halo round every piece
-  // (gold: a thin darker card edge); then uRimColor is a multiplier on the piece's own colour
-  float rim = max( smoothstep( zs, zs * 2.6, zfar - z ), 0.55 * smoothstep( zs * 1.4, zs * 3.4, zfar2 - z ) ) * abs( uFx.z );
-  if ( rim > 0.0 ) {
-    rim *= ( 1.0 - smoothstep( 1.5, 4.0, abs( coc ) ) ) * ( 1.0 - smoothstep( 0.15, 0.65, worldFog ) );
-    float mc = max( sharp.r, max( sharp.g, sharp.b ) );
-    vec3 target = uFx.z < 0.0 ? sharp * uRimColor : max( uRimColor * clamp( mc * 1.7 + 0.012, 0.0, 0.95 ), sharp );
-    sharp = mix( sharp, target, clamp( rim, 0.0, 1.0 ) );
-  }
 
   // --- blur layer; the lookup is pushed away from sharp silhouettes so they do not halo -------------
   vec2 g = vec2( abs( cocAt( vUv + ox, zr ) ) - abs( cocAt( vUv - ox, zl ) ), abs( cocAt( vUv + oy, zu ) ) - abs( cocAt( vUv - oy, zd ) ) );
@@ -560,7 +534,6 @@ export function createPost({ renderer, scene, camera, quality = 'high' }) {
     uFadeA: { value: new THREE.Color() },
     uFadeB: { value: new THREE.Color() },
     uAtmos: { value: new THREE.Vector4(0.72, 0, 0, 1) },
-    uBookRim: { value: new THREE.Vector4(0, 0, 26, 26) },
     uCloud: { value: new THREE.Vector4(0.92, 7.0, 0, 0) },
     uSky: { value: new THREE.Vector4(0, 0, 0, 0) },
   };
@@ -589,7 +562,7 @@ export function createPost({ renderer, scene, camera, quality = 'high' }) {
       tScene: { value: null }, tDepth: { value: null }, tBlur: { value: null }, tBloom: { value: null }, tSpill: { value: null }, uSpill: { value: 0 }, tAo: { value: null },
       uTexel: shared.uTexel, uTone: { value: new THREE.Vector4(1, 1, 1, 0) }, uShadowTint: { value: new THREE.Color() },
       uLens: { value: new THREE.Vector4(0.2, 0.02, 1.3, 0.5) }, uFx: { value: new THREE.Vector4(0.5, 1, 0.3, 0.04) },
-      uAoTint: shared.uAoTint, uRimColor: { value: new THREE.Color() }, uSeed: { value: new THREE.Vector3(0, 1, 0) }, uSharpen: { value: 0.3 }, uTint: { value: new THREE.Vector3(1, 1, 1) },
+      uAoTint: shared.uAoTint, uSeed: { value: new THREE.Vector3(0, 1, 0) }, uSharpen: { value: 0.3 }, uTint: { value: new THREE.Vector3(1, 1, 1) },
     }, defs);
   }
   buildMaterials();
@@ -692,7 +665,6 @@ export function createPost({ renderer, scene, camera, quality = 'high' }) {
     common.uGobo.value.set(rx, rz, 1 / Math.max(0.5, G.radius * Math.min(3, fz / 17)), api.enabled && !state.firstPerson ? G.key * (1 - (G.closeRelief ?? 0) * Math.min(1, Math.max(0, (8 - fz) / 4))) : 0);
     common.uGobo2.value.set(api.enabled ? G.tint : 0, fogStart * ks, fogEnd * ks, api.enabled ? fogAmount : 0);
     common.uAtmos.value.set(api.enabled ? horizonMist : 0, 0, state.nightMix || 0, api.enabled ? 1 : 0);
-    common.uBookRim.value.set(state.book.x, state.book.z, state.book.hw, state.book.hd);
     common.uCloud.value.set(api.enabled ? edgeCloud : 0, activeWorldR, state.time || 0, state.firstPerson ? 1 : 0);
     const wcOn = CONFIG.world?.watercolor?.enabled !== false;
     const pitch = state.camPitch ?? 42;
@@ -713,8 +685,7 @@ export function createPost({ renderer, scene, camera, quality = 'high' }) {
     c.uTone.value.set(P.exposure * V.exposure * (1 + ((P.closeExposure ?? 1) - 1) * closeT), P.contrast * V.contrast, P.saturation * V.saturation, P.shadowLift);
     if (setColorCached(c.uShadowTint.value, P.shadowTint)) c.uShadowTint.value.convertLinearToSRGB();
     c.uLens.value.set(P.vignette * V.vignette, q.grain ? P.grain * V.grain : 0, Math.max(1, (P.grainSize * height) / 900), (P.chroma * height) / 1080);
-    c.uFx.value.set(P.bloom * V.bloom, q.aoTaps > 0 && P.ao * V.ao > 0 && api.enabled ? 1 : 0, api.enabled ? P.edgeRim * (P.edgeRimDark ? -1 : 1) : 0, P.split);
-    setColorCached(c.uRimColor.value, (P.edgeRimDark ? P.edgeRimDarkColor : P.edgeRimColor) || CONFIG.palette.cutEdge);
+    c.uFx.value.set(P.bloom * V.bloom, q.aoTaps > 0 && P.ao * V.ao > 0 && api.enabled ? 1 : 0, 0, P.split);
     c.uSharpen.value = api.enabled ? (P.sharpen ?? 0) * V.sharpen : 0;
     const tint = P.tint || [1, 1, 1];
     c.uTint.value.set(tint[0], tint[1], tint[2]);

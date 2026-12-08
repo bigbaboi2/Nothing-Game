@@ -3,113 +3,40 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
-    <title>Papertrails</title>
-    <meta name="description" content="Explore an endless paper world. Wander through handcrafted villages, forests, and winding trails in Papertrails." />
-    <link rel="canonical" href="https://xikhar.github.io/papertrails/" />
+    <title>Leafpath</title>
+    <meta name="description" content="Explore an endless living watercolor world as a leaf spirit in Leafpath." />
     <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="Papertrails" />
-    <meta property="og:title" content="Papertrails" />
-    <meta property="og:description" content="Explore an endless paper world. Wander through handcrafted villages, forests, and winding trails." />
-    <meta property="og:url" content="https://xikhar.github.io/papertrails/" />
-    <meta property="og:image" content="https://xikhar.github.io/papertrails/social-card.jpg" />
-    <meta property="og:image:type" content="image/jpeg" />
-    <meta property="og:image:width" content="1200" />
-    <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="A traveller exploring Papertrails, a colorful pop-up paper world." />
+    <meta property="og:site_name" content="Leafpath" />
+    <meta property="og:title" content="Leafpath" />
+    <meta property="og:description" content="Explore an endless living watercolor world as a leaf spirit in Leafpath." />
+    <meta property="og:image:alt" content="Konoha exploring Leafpath, a living watercolor forest world." />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Papertrails" />
-    <meta name="twitter:description" content="Explore an endless paper world. Wander through handcrafted villages, forests, and winding trails." />
-    <meta name="twitter:image" content="https://xikhar.github.io/papertrails/social-card.jpg" />
-    <meta name="twitter:image:alt" content="A traveller exploring Papertrails, a colorful pop-up paper world." />
+    <meta name="twitter:title" content="Leafpath" />
+    <meta name="twitter:description" content="Explore an endless living watercolor world as a leaf spirit in Leafpath." />
     <link rel="icon" href="data:," />
     <style>
-      html, body { cursor: default; margin: 0; height: 100%; overflow: hidden; background: #dfe4d2; }
-      canvas#atlas { cursor: default; position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
-      #pt-loader {
-        position: fixed; inset: 0; z-index: 9999;
-        display: flex; align-items: center; justify-content: center;
-        background: radial-gradient(circle at 50% 42%, #efe4cc 0%, #d4dfc9 65%, #a8beaa 100%);
-        color: #2e3c30;
-        font-family: Georgia, 'Times New Roman', serif;
-        user-select: none; opacity: 1; transition: opacity 0.45s ease;
-      }
-      #pt-loader.done { opacity: 0; pointer-events: none; }
-      .pt-loader-card {
-        width: min(360px, 86vw);
-        padding: 26px 28px 24px;
-        border-radius: 14px;
-        background: rgba(251, 246, 234, 0.84);
-        border: 1px solid rgba(90, 58, 40, 0.22);
-        box-shadow: 0 18px 46px rgba(42, 26, 18, 0.16);
-        backdrop-filter: blur(8px);
-        display: flex; flex-direction: column; align-items: center; gap: 12px;
-        text-align: center;
-      }
-      .pt-loader-ring {
-        width: 38px; height: 38px; border-radius: 50%;
-        border: 3px solid rgba(90, 58, 40, 0.16);
-        border-top-color: #548554;
-        border-right-color: #83a967;
-        animation: pt-spin 0.95s linear infinite;
-      }
-      @keyframes pt-spin { to { transform: rotate(360deg); } }
-      .pt-loader-title {
-        font-size: 21px; font-weight: 700; letter-spacing: 0.08em; color: #3a2b1d;
-      }
-      #pt-loader-status {
-        font: 500 12.5px/1.35 ui-monospace, SFMono-Regular, Consolas, monospace;
-        color: #465848; min-height: 17px;
-      }
-      .pt-loader-track {
-        width: 100%; height: 8px; border-radius: 999px;
-        background: rgba(90, 58, 40, 0.14);
+      html, body {
+        cursor: default;
+        margin: 0;
+        height: 100%;
         overflow: hidden;
+        background: #0e1713;
+        font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
       }
-      #pt-loader-bar {
-        width: 5%; height: 100%; border-radius: 999px;
-        background: linear-gradient(90deg, #548554 0%, #88df4e 100%);
-        transition: width 0.18s ease-out;
+      canvas#atlas {
+        cursor: default;
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+        touch-action: none;
+        outline: none;
       }
-      #pt-loader-pct {
-        font: 700 11.5px/1 ui-monospace, SFMono-Regular, Consolas, monospace;
-        color: #416e50;
-      }
-      #pt-loader-err {
-        display: none; flex-direction: column; align-items: center; gap: 8px;
-        margin-top: 4px; color: #8c2f24;
-        font: 500 12px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace;
-      }
-      #pt-loader-err button {
-        padding: 6px 14px; border-radius: 7px; cursor: pointer;
-        border: 1px solid rgba(90, 58, 40, 0.3);
-        background: #fbf6ea; color: #3a2b1d; font: inherit; font-weight: 700;
-      }
-      /* The only on-screen text allowed: a plain fading hint. No panels, no buttons. */
-      #hint {
-        position: fixed; left: 0; right: 0; bottom: 4.5vh; text-align: center;
-        font: 500 13px/1 Georgia, 'Times New Roman', serif; letter-spacing: 0.14em;
-        color: rgba(255, 240, 214, 0.78); text-shadow: 0 1px 6px rgba(20, 10, 0, 0.55);
-        pointer-events: none; user-select: none; opacity: 0; transition: opacity 1.4s ease;
-      }
-      #hint.on { opacity: 1; }
     </style>
   </head>
   <body>
-    <div id="pt-loader" role="status" aria-live="polite">
-      <div class="pt-loader-card">
-        <div class="pt-loader-ring"></div>
-        <div class="pt-loader-title">PAPERTRAILS</div>
-        <div id="pt-loader-status">Đang khởi động thế giới màu nước...</div>
-        <div class="pt-loader-track"><div id="pt-loader-bar"></div></div>
-        <div id="pt-loader-pct">5%</div>
-        <div id="pt-loader-err">
-          <span id="pt-loader-err-msg"></span>
-          <button type="button" onclick="location.reload()">Tải lại trang</button>
-        </div>
-      </div>
-    </div>
     <canvas id="atlas" tabindex="0"></canvas>
-    <div id="hint">WASD / click to walk &nbsp;·&nbsp; Shift run &nbsp;·&nbsp; Ctrl slow &nbsp;·&nbsp; Tab map &nbsp;·&nbsp; N night &nbsp;·&nbsp; M music &nbsp;·&nbsp; V view &nbsp;·&nbsp; F3 / F4 dev &amp; settings</div>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

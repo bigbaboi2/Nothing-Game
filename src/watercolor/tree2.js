@@ -1788,12 +1788,16 @@ export function createTree2Instance(materialSet) {
   innerLeafInst.name = 'Batch02_DeepInnerLeafTufts';
   innerLeafInst.instanceMatrix.array.set(shared.innerMatrices);
   innerLeafInst.instanceMatrix.needsUpdate = true;
+  innerLeafInst.boundingSphere = shared.innerCardGeo.boundingSphere.clone();
+  innerLeafInst.frustumCulled = true;
   core.add(innerLeafInst);
 
   const leafClusterInst = new THREE.InstancedMesh(shared.leafCardGeo, m.leafCardsMat, shared.totalLeafCards);
   leafClusterInst.name = 'Batch03_OuterFringedLeafClouds';
   leafClusterInst.instanceMatrix.array.set(shared.outerMatrices);
   leafClusterInst.instanceMatrix.needsUpdate = true;
+  leafClusterInst.boundingSphere = shared.leafCardGeo.boundingSphere.clone();
+  leafClusterInst.frustumCulled = true;
   leafClusterInst.customDepthMaterial = m.leafDepthMat;
   leafClusterInst.castShadow = true;
   core.add(leafClusterInst);
@@ -1802,12 +1806,16 @@ export function createTree2Instance(materialSet) {
   sunlitInst.name = 'Batch04_SunlitCrownSprigs';
   sunlitInst.instanceMatrix.array.set(shared.sunlitMatrices);
   sunlitInst.instanceMatrix.needsUpdate = true;
+  sunlitInst.boundingSphere = shared.sunlitGeo.boundingSphere.clone();
+  sunlitInst.frustumCulled = true;
   core.add(sunlitInst);
 
   const fringeInst = new THREE.InstancedMesh(shared.fringeGeo, m.fringeMat, shared.totalSingleLeafCount);
   fringeInst.name = 'Batch05_ForkSproutsAndFringeBouquets';
   fringeInst.instanceMatrix.array.set(shared.fringeMatrices);
   fringeInst.instanceMatrix.needsUpdate = true;
+  fringeInst.boundingSphere = shared.fringeGeo.boundingSphere.clone();
+  fringeInst.frustumCulled = true;
   core.add(fringeInst);
 
   // FX layers
@@ -1852,11 +1860,30 @@ export function createTree2Instance(materialSet) {
     dewInst.material = nm.dewMat;
   }
 
+  let currentLod = -1;
+  function setLod(tier) {
+    const t = tier >= 1 ? 1 : 0;
+    if (t === currentLod) return;
+    currentLod = t;
+    if (t === 0) {
+      sunlitInst.visible = true;
+      fringeInst.visible = true;
+      leafClusterInst.count = shared.totalLeafCards;
+      innerLeafInst.count = shared.totalInnerCards;
+    } else {
+      sunlitInst.visible = false;
+      fringeInst.visible = false;
+      leafClusterInst.count = Math.max(24, Math.round(shared.totalLeafCards * 0.56));
+      innerLeafInst.count = Math.max(16, Math.round(shared.totalInnerCards * 0.40));
+    }
+  }
+
   return {
     type: 'tree2',
     group,
     fxGroup,
     setMaterialSet,
+    setLod,
     setCastShadow(v) {
       woodMesh.castShadow = !!v;
       leafClusterInst.castShadow = !!v;

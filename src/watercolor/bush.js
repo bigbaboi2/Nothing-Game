@@ -1282,12 +1282,20 @@ export function createBushInstance(materialSet, quality = 'high') {
     motePoints.material = nm.moteMat;
   }
 
+  let currentQuality = quality === 'low' ? 'low' : quality === 'med' || quality === 'medium' ? 'medium' : 'high';
   function setQuality(q) {
-    const ng = getSharedBushGeometries(q);
+    const qKey = q === 'low' ? 'low' : q === 'med' || q === 'medium' ? 'medium' : 'high';
+    if (qKey === currentQuality) return;
+    currentQuality = qKey;
+    const ng = getSharedBushGeometries(qKey);
     opaqueMesh.geometry = ng.opaqueGeo;
     particleMesh.geometry = ng.particleGeo;
     ribbonMesh.geometry = ng.ribbonGeo;
     motePoints.geometry = ng.moteGeo;
+  }
+
+  function setLod(tier, baseQuality = quality) {
+    setQuality(tier >= 1 ? 'low' : baseQuality);
   }
 
   return {
@@ -1296,6 +1304,7 @@ export function createBushInstance(materialSet, quality = 'high') {
     fxGroup,
     setMaterialSet,
     setQuality,
+    setLod,
     setCastShadow(v) {
       opaqueMesh.castShadow = !!v;
     },

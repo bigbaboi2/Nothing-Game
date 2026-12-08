@@ -1,9 +1,9 @@
 {
-  "name": "papertrails",
+  "name": "leafpath",
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Papertrails - a paper traveller walks across an endless pop-up book (Three.js walking toy)",
+  "description": "Leafpath - a leaf spirit wanders across an endless living watercolor world",
   "license": "MIT",
   "scripts": {
     "dev": "vite",

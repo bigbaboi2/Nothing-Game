@@ -663,29 +663,9 @@ export function createMaterials({ quality = 'high' } = {}) {
     setFibre(packed, 'assets');
     return true;
   }
-  /**
-   * Safety net: fetch the textures agent's card maps straight from public/textures/manifest.json, so the
-   * fibre is right even when the assets loader hands over no textures. Loader-supplied maps win.
-   */
-  async function selfLoad() {
-    try {
-      if (typeof fetch !== 'function' || typeof Image === 'undefined' || CONFIG.lights.paper.useAssetTextures === false) return;
-      const res = await fetch('./textures/manifest.json');
-      if (!res.ok) return;
-      const man = await res.json();
-      const d = man.paper;
-      const n = man.paperNormal;
-      if (!d || !n || !d.file || !n.file) return;
-      const load = (file) => new Promise((resolve) => {
-        const im = new Image();
-        im.onload = () => resolve(im);
-        im.onerror = () => resolve(null);
-        im.src = './textures/' + file;
-      });
-      const [di, ni] = await Promise.all([load(d.file), load(n.file)]);
-      if (!di || !ni || fromLoader) return;
-      useMaps({ image: di, flipY: d.flipY !== false, userData: { repeat: d.repeat } }, { image: ni, flipY: n.flipY !== false });
-    } catch (err) { /* keep the procedural fibre */ }
+  /** Texture manifest fallback removed along with legacy cardstock textures. */
+  function selfLoad() {
+    return Promise.resolve();
   }
 
   function defines() {

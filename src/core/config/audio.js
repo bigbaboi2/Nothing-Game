@@ -197,8 +197,23 @@ export const audio = {
   limiter: { knee: 0.6, range: 2, ceiling: 0.9 },
 
   /** Very quiet warm room tone so the silence between flaps is not digital black. 0 gain disables it. */
-  /** Generative soft felt-piano background (src/audio/music.js). gain 0 disables. */
-  music: { gain: 1.25, bpm: 63, reverb: 0.4, fadeIn: 4 },
+  /** Generative multi-instrument soundtrack (src/audio/music.js): menu theme + 5-track auto-rotating playlist. gain 0 disables. */
+  music: {
+    gain: 1.25,
+    reverb: 0.72,
+    echo: 0.52,
+    tempoScale: 0.9,
+    brightness: 1.07,
+    pianoVol: 1.0,
+    harpVol: 0.82,
+    bellVol: 0.12,
+    fluteVol: 1.36,
+    padVol: 0.66,
+    autoCycle: true,
+    cyclesPerTrack: 1,
+    fadeIn: 2.6,
+    crossfade: 1.6,
+  },
 
   ambience: { gain: 0.0008, length: 3.0, lpHz: 240, fadeIn: 1.5 },
 };

@@ -15,13 +15,7 @@ const CSS = `
   pointer-events: auto; user-select: none;
 }
 #pt-dev-pill {
-  display: inline-flex; align-items: center; gap: 6px;
-  padding: 5px 11px; border-radius: 999px;
-  background: rgba(16, 21, 25, 0.84); color: #bfe8b4;
-  border: 1px solid rgba(154, 214, 140, 0.45);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.38);
-  cursor: pointer; font: inherit; font-weight: 700;
-  backdrop-filter: blur(6px);
+  display: none !important;
 }
 #pt-dev-pill:hover { background: rgba(28, 38, 44, 0.96); }
 #pt-dev-panel {
@@ -172,6 +166,7 @@ export function createDevPanel({
   painterlyGrass,
   watercolorHorizon,
   fpControl,
+  canOpenDev,
 }) {
   const style = document.createElement('style');
   style.textContent = CSS;
@@ -279,7 +274,7 @@ export function createDevPanel({
     if (watercolorForest) watercolorForest.setCastShadows(true);
     if (traveller.setCastShadow) traveller.setCastShadow(true);
     if (life) {
-      life.setWeather(prefs.weatherMode || 'clear');
+      life.setWeather(prefs.weatherMode || 'auto');
       life.setWeatherIntensity(prefs.weatherIntensity ?? 1.0);
     }
     if (watercolorHorizon) {
@@ -294,6 +289,7 @@ export function createDevPanel({
     if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
     const tag = document.activeElement?.tagName;
     if (e.code === 'F4') {
+      if (typeof canOpenDev === 'function' && !canOpenDev() && !open) return;
       e.preventDefault();
       e.stopPropagation();
       setOpen(!open);
@@ -307,6 +303,7 @@ export function createDevPanel({
     }
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
     if (e.code === 'Backquote') {
+      if (typeof canOpenDev === 'function' && !canOpenDev() && !open) return;
       e.preventDefault();
       setOpen(!open);
     }
@@ -447,8 +444,7 @@ export function createDevPanel({
     ['Nhìn xuyên cây', () => watercolorForest ? watercolorForest.settings.seeThrough : false, (v) => { if (watercolorForest) watercolorForest.settings.seeThrough = v; }],
     ['Painterly Grass', () => painterlyGrass ? painterlyGrass.settings.enabled : false, (v) => painterlyGrass && painterlyGrass.setVisible(v)],
     ['Grass Flowers', () => painterlyGrass ? painterlyGrass.settings.flowersEnabled : false, (v) => painterlyGrass && painterlyGrass.setFlowersVisible(v)],
-    ['Bridge (Cầu)', () => (world.getTerrainVisible ? world.getTerrainVisible() : true), (v) => world.setTerrainVisible && world.setTerrainVisible(v)],
-    ['Mây rìa mép giấy', () => (watercolorHorizon ? watercolorHorizon.settings.cloudsEnabled : false), (v) => {
+    ['Mây chân trời', () => (watercolorHorizon ? watercolorHorizon.settings.cloudsEnabled : false), (v) => {
       prefs.rimCloudsEnabled = v;
       if (watercolorHorizon) watercolorHorizon.setCloudsEnabled(v);
       settingsStore.save();
@@ -462,9 +458,10 @@ export function createDevPanel({
       settingsStore.save();
       refreshUI();
     }],
-    ['Traveller', () => !!traveller.group.visible, (v) => { traveller.group.visible = v; }],
-    ['Legacy Props', () => !!(world.getShowLegacyProps && world.getShowLegacyProps()), (v) => world.setShowLegacyProps && world.setShowLegacyProps(v)],
-    ['Scraps', () => !!(game.scraps && game.scraps.mesh && game.scraps.mesh.visible), (v) => { if (game.scraps && game.scraps.mesh) game.scraps.mesh.visible = v; }],
+    ['Konoha', () => !!traveller.group.visible, (v) => {
+      traveller.group.visible = v;
+      if (traveller.konoha && traveller.konoha.group) traveller.konoha.group.visible = v;
+    }],
     ['Wireframe', () => !!(watercolorForest && watercolorForest.settings.wireframe), (v) => {
       if (watercolorForest) watercolorForest.setWireframe(v);
       if (painterlyGrass) painterlyGrass.setWireframe(v);
@@ -514,7 +511,7 @@ export function createDevPanel({
       o.textContent = name;
       wSel.appendChild(o);
     }
-    const syncWeatherSel = () => { wSel.value = life.weatherMode || 'clear'; };
+    const syncWeatherSel = () => { wSel.value = life.weatherMode || 'auto'; };
     syncWeatherSel();
     uiRefreshers.push(syncWeatherSel);
     wSel.addEventListener('change', () => {
@@ -571,6 +568,109 @@ export function createDevPanel({
   fogResetWrap.appendChild(fogResetBtn);
   sWeather.appendChild(fogResetWrap);
 
+  const sRender = makeSec(pWorld, 'Phạm vi Render (Render Distance)');
+  const renderPresetsEl = document.createElement('div');
+  renderPresetsEl.className = 'pt-dev-btns';
+  const renderPresets = [
+    ['Gọn 3.5', 3.5, 3.5, 3.0, 1.0],
+    ['Cân bằng 5.5', 5.5, 5.5, 4.5, 1.5],
+    ['Xa 8.0', 8.0, 8.0, 6.0, 2.25],
+    ['Chân trời 10.5', 10.5, 10.5, 7.5, 3.0],
+  ];
+  for (const [label, chunkR, treeR, grassR, biasR] of renderPresets) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'pt-dev-btn';
+    b.textContent = label;
+    b.addEventListener('click', () => {
+      prefs.chunkRadius = chunkR;
+      prefs.treeRenderRadius = treeR;
+      prefs.grassRenderRadius = grassR;
+      prefs.forwardRenderBias = biasR;
+      settingsStore.applyVisuals();
+      settingsStore.save();
+      refreshUI();
+    });
+    renderPresetsEl.appendChild(b);
+  }
+  sRender.appendChild(renderPresetsEl);
+
+  let treeRenderCtrl = null;
+  makeSlider(sRender, 'Bán kính Chunk', 2.0, 11.0, 0.5, () => prefs.chunkRadius ?? 5.0, (v) => {
+    prefs.chunkRadius = v;
+    prefs.treeRenderRadius = v;
+    if (treeRenderCtrl) treeRenderCtrl.sync();
+    settingsStore.applyVisuals();
+    settingsStore.save();
+  }, null, (n) => `${n.toFixed(1)}t`);
+  treeRenderCtrl = makeSlider(sRender, 'Tầm vẽ Cây & Bụi', 2.0, 11.0, 0.5, () => prefs.treeRenderRadius ?? prefs.chunkRadius ?? 5.0, (v) => {
+    prefs.treeRenderRadius = v;
+    settingsStore.applyVisuals();
+    settingsStore.save();
+  }, null, (n) => `${n.toFixed(1)}t`);
+  makeSlider(sRender, 'Tầm vẽ Cỏ & Hoa', 2.0, 10.0, 0.5, () => prefs.grassRenderRadius ?? 4.5, (v) => {
+    prefs.grassRenderRadius = v;
+    settingsStore.applyVisuals();
+    settingsStore.save();
+  }, null, (n) => `${n.toFixed(1)}t`);
+  makeSlider(sRender, 'Đẩy tầm trước mặt', 0.0, 3.5, 0.25, () => prefs.forwardRenderBias ?? 1.5, (v) => {
+    prefs.forwardRenderBias = v;
+    settingsStore.applyVisuals();
+    settingsStore.save();
+  }, null, (n) => `+${n.toFixed(2)}t`);
+  makeSlider(sRender, 'Tầm thêm (1st)', 0.0, 4.0, 0.5, () => prefs.fpExtraRadius ?? 2.0, (v) => {
+    prefs.fpExtraRadius = v;
+    settingsStore.applyVisuals();
+    settingsStore.save();
+  }, null, (n) => `+${n.toFixed(1)}t`);
+  makeToggleBtn(sRender, 'Tự tăng theo Zoom/Góc', () => prefs.zoomAdaptiveRender !== false, () => {
+    prefs.zoomAdaptiveRender = !(prefs.zoomAdaptiveRender !== false);
+    settingsStore.applyVisuals();
+    settingsStore.save();
+  });
+  makeToggleBtn(sRender, 'Cắt tile sau lưng', () => !!prefs.cullBehind, () => {
+    prefs.cullBehind = !prefs.cullBehind;
+    settingsStore.applyVisuals();
+    settingsStore.save();
+  });
+
+  const sLod = makeSec(pWorld, 'Tối ưu LOD (Performance LOD)');
+  makeToggleBtn(sLod, 'LOD Cây theo khoảng cách', () => prefs.lodEnabled !== false, () => {
+    prefs.lodEnabled = !(prefs.lodEnabled !== false);
+    settingsStore.applyVisuals();
+    settingsStore.save();
+  });
+  let lodFarCtrl = null;
+  let lodNearCtrl = null;
+  lodNearCtrl = makeSlider(sLod, 'Ngưỡng Đầy đủ (LOD0)', 3.0, 14.0, 0.5, () => prefs.lodNearDist ?? 6.0, (v) => {
+    prefs.lodNearDist = v;
+    if ((prefs.lodFarDist ?? 9.5) < v + 1.5) {
+      prefs.lodFarDist = Math.min(22.0, v + 1.5);
+      if (lodFarCtrl) lodFarCtrl.sync();
+    }
+    settingsStore.applyVisuals();
+    settingsStore.save();
+  }, null, (n) => `${n.toFixed(1)}m`);
+  lodFarCtrl = makeSlider(sLod, 'Ngưỡng Cây xa (LOD2)', 6.0, 22.0, 0.5, () => prefs.lodFarDist ?? 9.5, (v) => {
+    prefs.lodFarDist = v;
+    if ((prefs.lodNearDist ?? 6.0) > v - 1.5) {
+      prefs.lodNearDist = Math.max(3.0, v - 1.5);
+      if (lodNearCtrl) lodNearCtrl.sync();
+    }
+    settingsStore.applyVisuals();
+    settingsStore.save();
+  }, null, (n) => `${n.toFixed(1)}m`);
+  makeSlider(sLod, 'Cắt bóng xa (Shadow)', 4.0, 18.0, 1.0, () => prefs.shadowCullRadius ?? 8.5, (v) => {
+    prefs.shadowCullRadius = v;
+    settingsStore.applyVisuals();
+    settingsStore.save();
+  }, null, (n) => `${n.toFixed(0)}m`);
+  makeToggleBtn(sLod, 'Thưa cỏ ở xa (Grass LOD)', () => prefs.grassFarThin !== false, () => {
+    prefs.grassFarThin = !(prefs.grassFarThin !== false);
+    settingsStore.applyVisuals();
+    settingsStore.save();
+  });
+
   const sCamAudio = makeSec(pWorld, 'Camera, Âm thanh & Giao diện');
   makeToggleBtn(sCamAudio, 'Ban đêm (N)', () => daynight.night, () => daynight.toggle());
 
@@ -619,17 +719,6 @@ export function createDevPanel({
   viewCtrlWrap.append(viewSel, fpBtn);
   viewRow.append(viewLbl, viewCtrlWrap);
   sCamAudio.appendChild(viewRow);
-
-  makeSlider(sCamAudio, 'Bán kính Chunk', 2.0, 8.0, 0.5, () => prefs.chunkRadius ?? 3.5, (v) => {
-    prefs.chunkRadius = v;
-    settingsStore.applyVisuals();
-    settingsStore.save();
-  }, null, (n) => `${n.toFixed(1)} tile`);
-  makeSlider(sCamAudio, 'Chunk thêm (1st)', 0.0, 4.0, 0.5, () => prefs.fpExtraRadius ?? 2.0, (v) => {
-    prefs.fpExtraRadius = v;
-    settingsStore.applyVisuals();
-    settingsStore.save();
-  }, null, (n) => `+${n.toFixed(1)}`);
 
   makeToggleBtn(sCamAudio, 'Camera tự do (Freecam · R reset)', () => settingsStore.freecam, () => settingsStore.setFreecam(!settingsStore.freecam));
   makeToggleBtn(sCamAudio, 'Nhạc nền (M)', () => music.on, () => music.toggle());
@@ -1042,7 +1131,7 @@ export function createDevPanel({
     if (watercolorForest) watercolorForest.setCastShadows(true);
     if (traveller.setCastShadow) traveller.setCastShadow(true);
     if (life) {
-      life.setWeather(prefs.weatherMode || 'clear');
+      life.setWeather(prefs.weatherMode || 'auto');
       life.setWeatherIntensity(prefs.weatherIntensity ?? 1.0);
     }
     if (watercolorHorizon) {
@@ -1097,7 +1186,9 @@ export function createDevPanel({
       ['Grass/Flw', `${gsStats.grassCount}/${gsStats.flowerCount}`],
     ];
     kpiGridEl.innerHTML = kpis.map(([k, v]) => `<div class="pt-kpi"><span class="k">${k}</span><span class="v">${v}</span></div>`).join('');
-    sublineEl.innerHTML = `<span>Pos (${p.x.toFixed(2)}, ${p.z.toFixed(2)})</span><span>Tiles ${ws.shown}/${ws.active} · VFX ${fsStats.fxActive}</span>`;
+    const vr = world.viewReach || { reveal: 0 };
+    const lodStr = fsStats.lod0 !== undefined ? ` · LOD ${fsStats.lod0}/${fsStats.lod1}/${fsStats.lod2}` : '';
+    sublineEl.innerHTML = `<span>Pos (${p.x.toFixed(2)}, ${p.z.toFixed(2)})</span><span>Tiles ${ws.shown}/${ws.active} · R ${(vr.reveal || 0).toFixed(1)}t${lodStr}</span>`;
     syncQuickHead();
   }
 

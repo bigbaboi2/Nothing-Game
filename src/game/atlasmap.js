@@ -1,51 +1,45 @@
-// The ATLAS page (owner: atlasmap agent, gameplay pass). Contract: src/game/index.js.
-//
-// Tab / E lifts the view off the diorama and slides a flat paper map page over it: a patchwork of every explored
-// cell (the printed tile art read back once from the book bake, washed per biome), an inked coast line round the
-// explored land, lit lanterns, a pin for the traveller, and a legend strip printed along the
-// bottom margin. Escape / Tab / E (or a plain click) closes it; WASD / arrows / drag pan, wheel / + - zoom.
-//
-// Cost: nothing while closed (no object in the world scene, no draw call, no per-frame work). While open: ONE
-// draw call (a screen quad drawn after the post chain) + two canvas textures that are redrawn only when the
-// map opens, the view leaves the drawn window, or progress changes.
-//
-// Hooks outside this file (marked "// game-hook(atlasmap)" in src/main.js): idle walking input while
-// game.modal() is true, and atlasmap.render() after post.render().
-import * as THREE from 'three';
+// Leafpath Watercolor World Map (M key): seamless hand-painted watercolor landscape with
+// smooth biome transitions, winding rivers & sunlit trails, miniature painted bridges & tree canopies,
+// organic cloud-brush fog of war, large bottom-left compass, and bug-free drag/zoom/recenter.
 import { CONFIG, TILE_SIZE } from '../core/config.js';
 import { bus } from '../core/events.js';
-import { MODELS } from '../core/models.js';
-import { mulberry32 } from '../core/rng.js';
-import { SCRAP_IDS } from './catalog.js';
+import { BIOMES, biomeWeights } from '../core/biomes.js';
+import { BASE_PALETTES, chooseTreePaletteKey } from '../watercolor/palettes.js';
 
 const DEFAULTS = {
-  duration: 0.7, // seconds, eased both ways
-  lift: 0.75, // the follow camera pulls back by this fraction of its distance while the page comes in
-  liftPitch: 74, // ... and tips toward a top-down view (degrees)
-  minSpan: 5, // closest zoom: cells across the map frame height
-  maxSpan: 90, // widest zoom
-  fitMax: 24, // the opening view never shows more cells than this across the frame height (zoom out for more)
-  fitPad: 1.5, // blank cells kept round the explored land when fitting
-  texture: 2048, // longest side of the two canvases (px)
-  thumb: 128, // px per tile thumbnail read back from the book bake
-  print: 'twin', // 'twin' = folded-flat print (houses and trees lie printed on the land), 'base' = bare ground print
-  inkPaths: true, // dashed ink lanes over the print
-  iconsUrl: 'textures/art/game_icons', // .png + .json (optional; procedural shapes are used when missing)
-  panSpeed: 0.9, // view heights per second with the keys
+  duration: 0.42,
+  lift: 0.65,
+  liftPitch: 70,
+  minSpan: 5,
+  maxSpan: 90,
+  fitMax: 24,
+  fitPad: 1.8,
+  panSpeed: 0.9,
+  maxBufPx: 1480,
 };
 
-const INK = '#5a3a28';
-// flat ground tones (fallback patchwork when the book bake cannot be read)
-const BIOME_GROUND = { heartland: '#c3c084', desert: '#e3c68f', snow: '#e7ecef', blossom: '#cdd596', pinewood: '#8fa07a' };
-// washes laid over the heartland print of SHARED tiles so each biome reads in its own colour: [blend, colour, alpha] ...
-const BIOME_WASH = {
-  heartland: [],
-  desert: [['color', '#dcb878', 0.85], ['source-over', '#ecd3a0', 0.3]],
-  snow: [['color', '#c9d8ea', 0.9], ['source-over', '#f1f4f6', 0.58]],
-  blossom: [['color', '#b3c070', 0.3], ['source-over', '#f0c9c4', 0.1]],
-  pinewood: [['color', '#557250', 0.55], ['multiply', '#b9c7b0', 0.55]],
+// Soft watercolor ground pigments per biome (in BIOMES order: heartland, desert, snow, blossom, pinewood)
+const BIOME_RGB = [
+  [162, 180, 114], // heartland: sunlit warm meadow
+  [222, 192, 128], // desert: warm sand
+  [218, 232, 242], // snow: winter frost
+  [172, 202, 128], // blossom: spring meadow (with subtle sakura blush added below)
+  [82, 114, 94],   // pinewood: deep misty moss
+];
+
+const PATH_COLORS = {
+  heartland: '#e8d7b2',
+  desert: '#efe0bb',
+  snow: '#c6d5e6',
+  blossom: '#ecdcc0',
+  pinewood: '#c4b189',
 };
-const SERIF = "Georgia, 'Times New Roman', serif";
+
+const DENSE_FOREST = new Set(['forest', 'deep_pines', 'snow_pines', 'blossom_orchard']);
+const LIGHT_FOREST = new Set(['grove', 'blossom_lane', 'village_green', 'desert_cacti']);
+const MEADOW_ACCENT = new Set(['meadow_flowers', 'blossom_garden', 'mushroom_glade']);
+const DIR_VEC = { n: [0, -0.5], e: [0.5, 0], s: [0, 0.5], w: [-0.5, 0] };
+
 const TAU = Math.PI * 2;
 const key = (cx, cz) => (cx + 32768) * 65536 + (cz + 32768);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -54,764 +48,1055 @@ const hash = (x, z, k) => {
   h ^= h >>> 15; h = Math.imul(h, 0x2c1b3c6d) >>> 0; h ^= h >>> 12;
   return (h >>> 0) / 4294967296;
 };
-
-// ---- procedural icons (used when game_icons has no cell of that name) --------------------------------------------
-function scrapShape(ctx, kind, s) {
-  ctx.lineWidth = Math.max(1, s * 0.09); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  const fill = { leaf: '#b9603f', shell: '#e8d3ac', snowflake: '#fbf6ea', petal: '#c98374', feather: '#8a6a4c', star: '#dca848' }[kind] || '#d9a441';
-  ctx.fillStyle = fill; ctx.strokeStyle = INK;
-  ctx.beginPath();
-  if (kind === 'leaf') { ctx.moveTo(0, -s); ctx.bezierCurveTo(s * 0.95, -s * 0.5, s * 0.8, s * 0.5, 0, s); ctx.bezierCurveTo(-s * 0.8, s * 0.5, -s * 0.95, -s * 0.5, 0, -s); ctx.fill(); ctx.stroke(); ctx.beginPath(); ctx.moveTo(0, -s * 0.7); ctx.lineTo(0, s * 1.15); ctx.stroke(); }
-  else if (kind === 'shell') { ctx.arc(0, 0, s * 0.9, 0, TAU); ctx.fill(); ctx.stroke(); ctx.beginPath(); for (let a = 0; a < 14; a += 0.3) { const r = s * 0.06 * a; ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); } ctx.stroke(); }
-  else if (kind === 'snowflake') { ctx.arc(0, 0, s * 0.95, 0, TAU); ctx.fillStyle = '#dfe9ee'; ctx.fill(); ctx.strokeStyle = '#5e9c9a'; ctx.beginPath(); for (let i = 0; i < 3; i++) { const a = (i / 3) * Math.PI; ctx.moveTo(Math.cos(a) * s * 0.75, Math.sin(a) * s * 0.75); ctx.lineTo(-Math.cos(a) * s * 0.75, -Math.sin(a) * s * 0.75); } ctx.stroke(); }
-  else if (kind === 'petal') { for (let i = 0; i < 5; i++) { const a = (i / 5) * TAU - Math.PI / 2; ctx.moveTo(Math.cos(a) * s * 0.55 + s * 0.42, Math.sin(a) * s * 0.55); ctx.arc(Math.cos(a) * s * 0.55, Math.sin(a) * s * 0.55, s * 0.42, 0, TAU); } ctx.fill(); ctx.stroke(); ctx.beginPath(); ctx.arc(0, 0, s * 0.2, 0, TAU); ctx.fillStyle = '#d9a441'; ctx.fill(); }
-  else if (kind === 'feather') { ctx.save(); ctx.rotate(0.5); ctx.ellipse(0, -s * 0.1, s * 0.36, s * 0.95, 0, 0, TAU); ctx.fill(); ctx.stroke(); ctx.beginPath(); ctx.moveTo(0, -s * 0.9); ctx.lineTo(0, s * 1.2); ctx.stroke(); ctx.restore(); }
-  else { for (let i = 0; i < 10; i++) { const a = (i / 10) * TAU - Math.PI / 2; const r = i % 2 ? s * 0.45 : s; ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); } ctx.closePath(); ctx.fill(); ctx.stroke(); }
+function vnoise(seed, x, z, k) {
+  const xi = Math.floor(x); const zi = Math.floor(z);
+  const fx = x - xi; const fz = z - zi;
+  const ux = fx * fx * (3 - 2 * fx); const uz = fz * fz * (3 - 2 * fz);
+  const a = hash(xi ^ seed, zi, k); const b = hash((xi + 1) ^ seed, zi, k);
+  const c = hash(xi ^ seed, zi + 1, k); const d = hash((xi + 1) ^ seed, zi + 1, k);
+  return a + (b - a) * ux + (c - a) * uz + (a - b - c + d) * ux * uz;
 }
 
+const MAP_CSS = `
+#lp-map-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 8800;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 26px;
+  box-sizing: border-box;
+  background: radial-gradient(circle at 50% 45%, rgba(18, 22, 17, 0.74), rgba(10, 12, 9, 0.9));
+  backdrop-filter: blur(11px);
+  -webkit-backdrop-filter: blur(11px);
+  opacity: 0;
+  transition: opacity 0.28s ease;
+  user-select: none;
+}
+#lp-map-overlay.open {
+  opacity: 1;
+}
+.lp-map-frame {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 16px;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 48%, #212820 0%, #151914 68%, #0e110d 100%);
+  border: 1px solid rgba(226, 214, 186, 0.26);
+  box-shadow: 0 28px 80px rgba(6, 8, 5, 0.72), inset 0 0 90px rgba(10, 12, 9, 0.65);
+}
+#lp-map-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+#lp-map-canvas:active {
+  cursor: grabbing;
+}
+.lp-map-close {
+  position: absolute;
+  top: 20px;
+  right: 20px;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1px solid rgba(226, 214, 186, 0.32);
+  background: rgba(24, 28, 22, 0.84);
+  color: #f2ead8;
+  font-size: 24px;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  transition: background 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
+}
+.lp-map-close:hover {
+  background: rgba(74, 98, 68, 0.82);
+  border-color: rgba(232, 216, 178, 0.72);
+  transform: scale(1.06);
+}
+.lp-map-compass {
+  position: absolute;
+  left: 24px;
+  bottom: 24px;
+  width: 92px;
+  height: 92px;
+  border-radius: 50%;
+  background: rgba(22, 26, 21, 0.84);
+  border: 1px solid rgba(226, 214, 186, 0.28);
+  box-shadow: 0 10px 28px rgba(6, 8, 5, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  backdrop-filter: blur(10px);
+  pointer-events: none;
+}
+.lp-map-tools {
+  position: absolute;
+  right: 24px;
+  bottom: 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.lp-map-tool-btn {
+  width: 52px;
+  height: 52px;
+  border-radius: 13px;
+  border: 1px solid rgba(226, 214, 186, 0.3);
+  background: rgba(24, 28, 22, 0.84);
+  color: #f2ead8;
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 6px 18px rgba(6, 8, 5, 0.36);
+  transition: background 0.16s ease, border-color 0.16s ease, transform 0.14s ease;
+}
+.lp-map-tool-btn:hover {
+  background: rgba(74, 98, 68, 0.84);
+  border-color: rgba(232, 216, 178, 0.72);
+  transform: translateY(-1px);
+}
+`;
+
 export function createAtlasMap(ctx) {
-  const { renderer, world, wfc, traveller, follow, controls, daynight, progress, seed, quality } = ctx;
+  const { renderer, wfc, traveller, follow, controls, progress, seed } = ctx;
   const A = { ...DEFAULTS, ...((CONFIG.game && CONFIG.game.atlasmap) || {}) };
-  const P = CONFIG.palette || {};
-  const PAPER = P.paper || '#efe0c2';
   const headless = typeof document === 'undefined' || !renderer;
 
-  // ---- state ---------------------------------------------------------------------------------------------------
-  let want = false; // target: open?
-  let t = 0; // 0 closed .. 1 open (linear time; eased on use)
-  let basePose = null; // the follow pose to return to
-  let mapDirty = true; let pageDirty = true; let cellsDirty = true;
+  let want = false;
+  let t = 0;
+  let basePose = null;
+  let cellsDirty = true;
+  let bufDirty = true;
   let zoomIdle = 0;
-  let night = 0; // 0 day .. 1 night (the page light follows the world's)
-  const nightGoal = () => (daynight && daynight.night ? 1 : 0);
-  const cells = new Map(); // key -> biome id
+  let canToggleFn = null;
+  const cells = new Map();
   const bounds = { x0: 0, x1: 0, z0: 0, z1: 0 };
   const view = { x: 0, z: 0, span: 12, tx: 0, tz: 0, tspan: 12, fit: 12 };
-  const win = { x: 0, z: 0, ppc: 32, span: 12, ok: false }; // what the map canvas currently shows
-  const frame = { x0: 0, y0: 0, x1: 1, y1: 1 }; // map frame on the page canvas (px, y down)
+  const buf = { x: 0, z: 0, ppc: 48, span: 18, ok: false };
   const held = new Set();
-  const lamps = new Map(); // key -> [cellX, cellZ] (floats)
+  const wBuf = new Float32Array(BIOMES.length);
 
-  // lit lanterns: the save API has no iterator, so positions come from the events of this session plus the keys
-  // of the stored save ("cx,cz" / "cx,cz,node" by contract).
-  function lampFromKey(k) {
-    const m = /^(-?\d+),(-?\d+)/.exec(k);
-    if (m && !lamps.has(k)) lamps.set(k, [+m[1], +m[2]]);
-  }
-  function loadLamps() {
-    if (!progress.persist) return;
-    try {
-      const raw = localStorage.getItem('popup-atlas:v1:' + seed);
-      const d = raw && JSON.parse(raw);
-      if (d && d.lanterns) for (const k in d.lanterns) lampFromKey(k);
-    } catch { /* no stored save */ }
-  }
-  loadLamps();
+  // Offscreen canvases for watercolor painting layers
+  let bufCanvas = null;
+  let groundCanvas = null;
+  let layerCanvas = null;
+  let maskCanvas = null;
 
-  const offs = [
-    bus.on('game:explore', () => { cellsDirty = true; mapDirty = true; pageDirty = true; }),
-    bus.on('game:collect', () => { pageDirty = true; }),
-    bus.on('game:lantern', (e) => { if (e && e.key !== undefined) lamps.set(e.key, [e.x / TILE_SIZE, e.z / TILE_SIZE]); mapDirty = true; pageDirty = true; }),
-    bus.on('game:reset', () => { lamps.clear(); cellsDirty = true; mapDirty = true; pageDirty = true; }),
-    bus.on('resize', () => { pageDirty = true; mapDirty = true; }),
-  ];
+  // ---- DOM UI ----
+  let styleEl = null;
+  let overlayEl = null;
+  let canvasEl = null;
+  let ctx2d = null;
+  let hideTimer = 0;
 
-  // ---- GPU objects (created on first open) -----------------------------------------------------------------------
-  let gfx = null;
-  let iconTable = null; let iconImg = null; // the art sheet, loaded at start-up so the first opening already shows it
-  function ensureGfx() {
-    if (gfx || headless) return gfx;
-    const pageCanvas = document.createElement('canvas');
-    const mapCanvas = document.createElement('canvas');
-    const layer = document.createElement('canvas');
-    const mask = document.createElement('canvas');
-    const mk = (c) => {
-      const tex = new THREE.CanvasTexture(c);
-      tex.colorSpace = THREE.NoColorSpace; // the shader works in display space and writes straight to the canvas
-      tex.generateMipmaps = false; tex.minFilter = THREE.LinearFilter; tex.magFilter = THREE.LinearFilter;
-      tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
-      return tex;
-    };
-    const tPage = mk(pageCanvas);
-    const tMap = mk(mapCanvas);
-    tMap.premultiplyAlpha = true;
-    const geo = new THREE.BufferGeometry();
-    // the page (y -1..1) plus a strip above it that carries the shadow of its leading edge
-    geo.setAttribute('position', new THREE.Float32BufferAttribute([-1.2, -1.2, 0, 1.2, -1.2, 0, 1.2, 1.5, 0, -1.2, -1.2, 0, 1.2, 1.5, 0, -1.2, 1.5, 0], 3));
-    const mat = new THREE.ShaderMaterial({
-      depthTest: false, depthWrite: false, transparent: true, toneMapped: false,
-      uniforms: {
-        tPage: { value: tPage }, tMap: { value: tMap },
-        uView: { value: new THREE.Vector4() }, uWin: { value: new THREE.Vector4() }, uFrame: { value: new THREE.Vector4() },
-        uSlide: { value: new THREE.Vector3() }, uPaper: { value: new THREE.Color(PAPER) }, uNight: { value: 0 },
-        uAspect: { value: 1 }, uInk: { value: new THREE.Color(INK) }, uFeather: { value: new THREE.Vector2(0.002, 0.002) },
-      },
-      vertexShader: /* glsl */ `
-        uniform vec3 uSlide; uniform float uAspect;
-        varying vec2 vUv;
-        void main() {
-          vUv = position.xy * 0.5 + 0.5;
-          vec2 p = position.xy;
-          float c = cos(uSlide.z), s = sin(uSlide.z);
-          p.x *= uAspect; p = vec2(c * p.x - s * p.y, s * p.x + c * p.y); p.x /= uAspect;
-          gl_Position = vec4(p + uSlide.xy, 0.0, 1.0);
-        }`,
-      fragmentShader: /* glsl */ `
-        uniform sampler2D tPage; uniform sampler2D tMap;
-        uniform vec4 uView; uniform vec4 uWin; uniform vec4 uFrame;
-        uniform vec3 uPaper; uniform vec3 uInk; uniform float uNight; uniform float uAspect; uniform vec2 uFeather;
-        varying vec2 vUv;
-        float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
-        void main() {
-          if (vUv.y > 1.0 || vUv.x < 0.0 || vUv.x > 1.0 || vUv.y < 0.0) {
-            // the shadow the page throws on the diorama it slides over
-            float d = max(max(vUv.y - 1.0, 0.0) / 0.25, max(max(-vUv.x, vUv.x - 1.0), -vUv.y) / 0.1);
-            float a = clamp(1.0 - d, 0.0, 1.0);
-            gl_FragColor = vec4(0.07, 0.04, 0.02, a * a * 0.5);
-            return;
-          }
-          vec3 page = texture2D(tPage, vUv).rgb;
-          vec3 col = page;
-          // the map lives inside the inked frame and pans / zooms under it
-          vec2 e = min(vUv - uFrame.xy, uFrame.zw - vUv) / uFeather;
-          float inside = clamp(min(e.x, e.y), 0.0, 1.0);
-          if (inside > 0.0) {
-            vec2 cell = uView.xy + (vUv - 0.5 * (uFrame.xy + uFrame.zw)) * uView.zw * vec2(1.0, -1.0);
-            vec2 muv = vec2(0.5 + (cell.x - uWin.x) * uWin.z, 0.5 - (cell.y - uWin.y) * uWin.w);
-            vec4 m = texture2D(tMap, muv);
-            vec2 b = min(muv, 1.0 - muv);
-            float ma = m.a * inside * step(0.0, min(b.x, b.y));
-            vec3 mc = m.a > 0.001 ? m.rgb / m.a : uPaper;
-            // the print sits IN the paper: fibres and the page's own ink show through it
-            col = mix(col, mc * clamp(page / uPaper, 0.0, 1.08), ma);
-          }
-          // paper under light: fine tooth, a soft pool of light, darker corners
-          vec2 q = (vUv - 0.5) * vec2(uAspect, 1.0);
-          float r = length(q);
-          col *= 0.985 + 0.03 * hash(floor(gl_FragCoord.xy));
-          float vig = smoothstep(0.25, 1.05, r);
-          vec3 day = col * mix(vec3(1.03, 1.02, 1.0), vec3(0.78, 0.7, 0.6), vig * vig);
-          // night: the page is read by lantern light
-          float pool = exp(-r * r * 3.2);
-          vec3 night = col * (vec3(0.2, 0.22, 0.34) + vec3(1.0, 0.76, 0.46) * pool * 0.92);
-          gl_FragColor = vec4(mix(day, night, uNight), 1.0);
-        }`,
+  function ensureUI() {
+    if (overlayEl || headless) return;
+    styleEl = document.createElement('style');
+    styleEl.textContent = MAP_CSS;
+    document.head.appendChild(styleEl);
+
+    overlayEl = document.createElement('div');
+    overlayEl.id = 'lp-map-overlay';
+    overlayEl.innerHTML = `
+      <div class="lp-map-frame">
+        <canvas id="lp-map-canvas"></canvas>
+        <button type="button" class="lp-map-close" id="lp-map-close" aria-label="Close">×</button>
+        <div class="lp-map-compass" aria-hidden="true">
+          <svg width="70" height="70" viewBox="0 0 80 80">
+            <circle cx="40" cy="40" r="34" fill="none" stroke="rgba(226,214,186,0.28)" stroke-width="1.2"/>
+            <circle cx="40" cy="40" r="26" fill="none" stroke="rgba(226,214,186,0.14)" stroke-width="0.9" stroke-dasharray="2 3"/>
+            <line x1="40" y1="5" x2="40" y2="10" stroke="rgba(226,214,186,0.65)" stroke-width="1.4"/>
+            <line x1="40" y1="70" x2="40" y2="75" stroke="rgba(226,214,186,0.45)" stroke-width="1.2"/>
+            <line x1="5" y1="40" x2="10" y2="40" stroke="rgba(226,214,186,0.45)" stroke-width="1.2"/>
+            <line x1="70" y1="40" x2="75" y2="40" stroke="rgba(226,214,186,0.45)" stroke-width="1.2"/>
+            <polygon points="40,18 45,35 62,40 45,45 40,62 35,45 18,40 35,35" fill="rgba(164,178,144,0.22)" stroke="rgba(226,214,186,0.35)" stroke-width="0.9"/>
+            <polygon points="40,13 46.5,40 40,35.5 33.5,40" fill="#d48c4a"/>
+            <polygon points="40,67 46.5,40 40,44.5 33.5,40" fill="rgba(232,222,198,0.42)"/>
+            <circle cx="40" cy="40" r="3.4" fill="#f2ead8" stroke="#1d221c" stroke-width="1"/>
+            <text x="40" y="10.5" text-anchor="middle" font-family="Georgia, serif" font-size="8.5" font-weight="700" fill="#e8c391">N</text>
+            <text x="40" y="76" text-anchor="middle" font-family="Georgia, serif" font-size="7" fill="rgba(226,214,186,0.58)">S</text>
+            <text x="75.2" y="42.4" text-anchor="middle" font-family="Georgia, serif" font-size="7" fill="rgba(226,214,186,0.58)">E</text>
+            <text x="4.8" y="42.4" text-anchor="middle" font-family="Georgia, serif" font-size="7" fill="rgba(226,214,186,0.58)">W</text>
+          </svg>
+        </div>
+        <div class="lp-map-tools">
+          <button type="button" class="lp-map-tool-btn" id="lp-map-recenter" title="Center (C)" aria-label="Center">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round">
+              <circle cx="12" cy="12" r="6"/>
+              <circle cx="12" cy="12" r="1.8" fill="currentColor" stroke="none"/>
+              <line x1="12" y1="2.5" x2="12" y2="5.5"/>
+              <line x1="12" y1="18.5" x2="12" y2="21.5"/>
+              <line x1="2.5" y1="12" x2="5.5" y2="12"/>
+              <line x1="18.5" y1="12" x2="21.5" y2="12"/>
+            </svg>
+          </button>
+          <button type="button" class="lp-map-tool-btn" id="lp-map-zin" aria-label="Zoom in">+</button>
+          <button type="button" class="lp-map-tool-btn" id="lp-map-zout" aria-label="Zoom out">−</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(overlayEl);
+
+    canvasEl = overlayEl.querySelector('#lp-map-canvas');
+    ctx2d = canvasEl.getContext('2d');
+    bufCanvas = document.createElement('canvas');
+    groundCanvas = document.createElement('canvas');
+    layerCanvas = document.createElement('canvas');
+    maskCanvas = document.createElement('canvas');
+
+    overlayEl.querySelector('#lp-map-close').addEventListener('click', () => setOpen(false));
+    overlayEl.querySelector('#lp-map-recenter').addEventListener('click', () => centerOnPlayer());
+    overlayEl.querySelector('#lp-map-zin').addEventListener('click', () => {
+      view.tspan *= 0.78;
+      zoomIdle = 0;
+      clampView();
     });
-    const quad = new THREE.Mesh(geo, mat);
-    quad.frustumCulled = false;
-    const scene = new THREE.Scene();
-    scene.add(quad);
-    const cam = new THREE.Camera();
-    gfx = { pageCanvas, mapCanvas, layer, mask, tPage, tMap, geo, mat, scene, cam, thumbs: null, thumbTried: 0, icons: null, iconImg: null };
-    return gfx;
-  }
+    overlayEl.querySelector('#lp-map-zout').addEventListener('click', () => {
+      view.tspan *= 1.28;
+      zoomIdle = 0;
+      clampView();
+    });
 
-  // ---- icons (optional sheet; procedural otherwise) ---------------------------------------------------------------
-  function loadIcons() {
-    const base = (import.meta.env && import.meta.env.BASE_URL) || '/';
-    const url = base + A.iconsUrl;
-    fetch(url + '.json').then((r) => (r.ok ? r.json() : null)).then((json) => {
-      if (!json) return;
-      const src = json.sprites || json.cells || json.icons || json.frames || json;
-      const table = {};
-      for (const name in src) {
-        const v = src[name];
-        const r = Array.isArray(v) ? v : v && (v.rect || v.frame || v);
-        if (!r) continue;
-        const rect = Array.isArray(r) ? r : [r.x, r.y, r.w ?? r.width, r.h ?? r.height];
-        if (rect.length >= 4 && rect.every((n) => Number.isFinite(n))) table[name] = rect;
-      }
-      const img = new Image();
-      img.onload = () => { iconTable = table; iconImg = img; mapDirty = true; pageDirty = true; };
-      img.src = url + '.png';
-    }).catch(() => { /* no sheet: procedural icons */ });
-  }
-  /** Draw a named icon centred at (x, y) fitting a box of `size`. @returns false when the sheet has no such cell */
-  function icon(c, name, x, y, size) {
-    const r = iconTable && iconTable[name];
-    if (!r) return false;
-    const k = size / Math.max(r[2], r[3]);
-    c.drawImage(iconImg, r[0], r[1], r[2], r[3], x - (r[2] * k) / 2, y - (r[3] * k) / 2, r[2] * k, r[3] * k);
-    return true;
-  }
-
-  function drawScrap(c, kind, x, y, size) {
-    if (icon(c, 'scrap_' + kind, x, y, size)) return;
-    c.save(); c.translate(x, y); scrapShape(c, kind, size * 0.4); c.restore();
-  }
-  function drawLamp(c, x, y, r) {
-    const g = c.createRadialGradient(x, y, 0, x, y, r * 3);
-    g.addColorStop(0, 'rgba(255, 196, 90, 0.75)'); g.addColorStop(1, 'rgba(255, 196, 90, 0)');
-    c.fillStyle = g; c.beginPath(); c.arc(x, y, r * 3, 0, TAU); c.fill();
-    c.fillStyle = '#ffc45a'; c.strokeStyle = INK; c.lineWidth = Math.max(0.75, r * 0.3);
-    c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill(); c.stroke();
-  }
-  function drawPin(c, x, y, size, dx, dz) {
-    c.save();
-    // small facing arrow on the ground
-    const l = Math.hypot(dx, dz) || 1; const ax = dx / l; const az = dz / l;
-    c.fillStyle = INK; c.globalAlpha = 0.85;
-    c.beginPath();
-    c.moveTo(x + ax * size * 0.62, y + az * size * 0.62);
-    c.lineTo(x + ax * size * 0.3 - az * size * 0.16, y + az * size * 0.3 + ax * size * 0.16);
-    c.lineTo(x + ax * size * 0.3 + az * size * 0.16, y + az * size * 0.3 - ax * size * 0.16);
-    c.closePath(); c.fill();
-    c.globalAlpha = 1;
-    if (!icon(c, 'pin', x, y - size * 0.42, size)) {
-      c.fillStyle = 'rgba(42, 26, 18, 0.28)'; c.beginPath(); c.ellipse(x + size * 0.1, y + size * 0.02, size * 0.2, size * 0.08, 0, 0, TAU); c.fill();
-      c.strokeStyle = INK; c.lineWidth = Math.max(1, size * 0.06); c.lineCap = 'round';
-      c.beginPath(); c.moveTo(x, y); c.lineTo(x, y - size * 0.55); c.stroke();
-      c.fillStyle = '#b9603f'; c.beginPath(); c.arc(x, y - size * 0.66, size * 0.24, 0, TAU); c.fill(); c.stroke();
-      c.fillStyle = 'rgba(251, 246, 234, 0.7)'; c.beginPath(); c.arc(x - size * 0.07, y - size * 0.73, size * 0.07, 0, TAU); c.fill();
+    for (const ev of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'wheel']) {
+      overlayEl.addEventListener(ev, (e) => e.stopPropagation());
     }
-    c.restore();
-  }
-  function drawRose(c, x, y, size) {
-    if (icon(c, 'compass_rose', x, y, size)) return;
-    const r = size * 0.5;
-    c.save(); c.translate(x, y); c.strokeStyle = INK; c.fillStyle = INK; c.lineWidth = Math.max(0.75, size * 0.025);
-    c.globalAlpha = 0.8; c.beginPath(); c.arc(0, 0, r * 0.62, 0, TAU); c.stroke();
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * TAU - Math.PI / 2; const len = i % 2 ? r * 0.5 : r * (i === 0 ? 1 : 0.86); const w = i % 2 ? r * 0.09 : r * 0.15;
-      c.beginPath(); c.moveTo(Math.cos(a) * len, Math.sin(a) * len); c.lineTo(Math.cos(a + Math.PI / 2) * w, Math.sin(a + Math.PI / 2) * w); c.lineTo(Math.cos(a - Math.PI / 2) * w, Math.sin(a - Math.PI / 2) * w); c.closePath();
-      if (i === 0) { c.fillStyle = '#b9603f'; c.fill(); c.fillStyle = INK; } else if (i % 2) c.stroke(); else c.fill();
-    }
-    c.restore();
+    canvasEl.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('pointermove', onPointerMove, true);
+    window.addEventListener('pointerup', onPointerUp, true);
+    window.addEventListener('pointercancel', onPointerUp, true);
+    window.addEventListener('mouseup', onPointerUp, true);
+    canvasEl.addEventListener('wheel', onWheel, { passive: false });
   }
 
-  // ---- tile thumbnails: the book's top-down bake, read back once ------------------------------------------------
-  function buildThumbs() {
-    const book = world && world.book;
-    if (!book || !book.atlas || !book.baked || !book.modelIndex || gfx.thumbs) return;
-    if (gfx.thumbTried++ > 3) return;
-    try {
-      const n = book.modelIndex.size;
-      const cols = 8; const rows = Math.ceil(n / cols); const S = A.thumb;
-      const w = cols * S; const h = rows * S;
-      const rt = new THREE.WebGLRenderTarget(w, h, { depthBuffer: false });
-      const mat = new THREE.RawShaderMaterial({
-        glslVersion: THREE.GLSL3, depthTest: false, depthWrite: false,
-        uniforms: { uAtlas: { value: book.atlas.texture }, uGrid: { value: new THREE.Vector2(cols, rows) }, uOdd: { value: A.print === 'base' ? 0 : 1 }, uLod: { value: Math.max(0, Math.log2(book.atlas.width / S)) } },
-        vertexShader: 'in vec3 position; out vec2 vUv; void main() { vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }',
-        fragmentShader: /* glsl */ `precision highp float; precision highp sampler2DArray;
-          uniform sampler2DArray uAtlas; uniform vec2 uGrid; uniform float uOdd; uniform float uLod;
-          in vec2 vUv; out vec4 o;
-          void main() {
-            vec2 g = vUv * uGrid; vec2 c = floor(g); vec2 f = g - c;
-            float idx = c.x + (uGrid.y - 1.0 - c.y) * uGrid.x;
-            vec3 col = textureLod(uAtlas, vec3(f, idx * 2.0 + uOdd), uLod).rgb;
-            col = mix(col * 12.92, 1.055 * pow(max(col, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, col));
-            o = vec4(col, 1.0);
-          }`,
-      });
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
-      const mesh = new THREE.Mesh(geo, mat); mesh.frustumCulled = false;
-      const sc = new THREE.Scene(); sc.add(mesh);
-      const prev = renderer.getRenderTarget();
-      renderer.setRenderTarget(rt);
-      renderer.render(sc, gfx.cam);
-      const buf = new Uint8Array(w * h * 4);
-      renderer.readRenderTargetPixels(rt, 0, 0, w, h, buf);
-      renderer.setRenderTarget(prev);
-      rt.dispose(); mat.dispose(); geo.dispose();
-      const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
-      const c2 = cv.getContext('2d');
-      const img = c2.createImageData(w, h);
-      for (let y = 0; y < h; y++) img.data.set(buf.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4);
-      c2.putImageData(img, 0, 0);
-      gfx.thumbs = { canvas: cv, cols, S, index: book.modelIndex };
-    } catch (err) { console.warn('[atlasmap] tile prints unavailable, drawing symbols instead', err); }
-  }
-
-  // ---- data ------------------------------------------------------------------------------------------------------
   function readCells() {
     cells.clear();
     let x0 = 1e9; let x1 = -1e9; let z0 = 1e9; let z1 = -1e9;
     progress.eachCell((cx, cz, biome) => {
       cells.set(key(cx, cz), typeof biome === 'string' ? biome : 'heartland');
-      if (cx < x0) x0 = cx; if (cx > x1) x1 = cx; if (cz < z0) z0 = cz; if (cz > z1) z1 = cz;
+      if (cx < x0) x0 = cx; if (cx > x1) x1 = cx;
+      if (cz < z0) z0 = cz; if (cz > z1) z1 = cz;
     });
-    const px = Math.round(traveller.position.x / TILE_SIZE); const pz = Math.round(traveller.position.z / TILE_SIZE);
+    const px = Math.round(traveller.position.x / TILE_SIZE);
+    const pz = Math.round(traveller.position.z / TILE_SIZE);
     if (!cells.size) { x0 = x1 = px; z0 = z1 = pz; }
     bounds.x0 = x0; bounds.x1 = x1; bounds.z0 = z0; bounds.z1 = z1;
     cellsDirty = false;
   }
-  const frameAspect = () => (frame.x1 - frame.x0) / Math.max(1, frame.y1 - frame.y0);
 
-  /** Centre on the traveller and zoom so the explored land fits round him (clamped). */
+  const canvasAspect = () => {
+    if (!canvasEl) return 16 / 9;
+    const w = canvasEl.clientWidth || window.innerWidth || 1280;
+    const h = canvasEl.clientHeight || window.innerHeight || 720;
+    return w / Math.max(1, h);
+  };
+
   function fitView() {
-    const px = traveller.position.x / TILE_SIZE; const pz = traveller.position.z / TILE_SIZE;
+    const px = traveller.position.x / TILE_SIZE;
+    const pz = traveller.position.z / TILE_SIZE;
+    const fa = canvasAspect();
     const hx = Math.max(px - bounds.x0, bounds.x1 - px) + 0.5 + A.fitPad;
     const hz = Math.max(pz - bounds.z0, bounds.z1 - pz) + 0.5 + A.fitPad;
-    const span = clamp(Math.max(hz * 2, (hx * 2) / frameAspect()), Math.max(A.minSpan, 8), A.fitMax);
-    view.fit = span;
-    // centred on the traveller; when all the explored land fits anyway, the frame leans halfway toward its middle
+    let span = clamp(Math.max(hz * 2, (hx * 2) / fa), Math.max(A.minSpan, 8), A.fitMax);
     let ox = px; let oz = pz;
-    const bw = bounds.x1 - bounds.x0 + 1 + A.fitPad * 2; const bh = bounds.z1 - bounds.z0 + 1 + A.fitPad * 2;
-    const whole = Math.max(bh, bw / frameAspect());
-    if (whole <= A.fitMax) {
-      ox = (px + (bounds.x0 + bounds.x1) / 2) / 2; oz = (pz + (bounds.z0 + bounds.z1) / 2) / 2;
-      const qx = Math.max(ox - bounds.x0, bounds.x1 - ox) + 0.5 + A.fitPad; const qz = Math.max(oz - bounds.z0, bounds.z1 - oz) + 0.5 + A.fitPad;
-      view.fit = clamp(Math.max(qz * 2, (qx * 2) / frameAspect()), Math.max(A.minSpan, 8), A.fitMax);
+    const bw = bounds.x1 - bounds.x0 + 1 + A.fitPad * 2;
+    const bh = bounds.z1 - bounds.z0 + 1 + A.fitPad * 2;
+    if (Math.max(bh, bw / fa) <= A.fitMax) {
+      ox = (px + (bounds.x0 + bounds.x1) / 2) / 2;
+      oz = (pz + (bounds.z0 + bounds.z1) / 2) / 2;
+      const qx = Math.max(ox - bounds.x0, bounds.x1 - ox) + 0.5 + A.fitPad;
+      const qz = Math.max(oz - bounds.z0, bounds.z1 - oz) + 0.5 + A.fitPad;
+      span = clamp(Math.max(qz * 2, (qx * 2) / fa), Math.max(A.minSpan, 8), A.fitMax);
     }
-    view.x = view.tx = ox; view.z = view.tz = oz; view.span = view.tspan = view.fit;
+    view.fit = span;
+    view.x = view.tx = ox;
+    view.z = view.tz = oz;
+    view.span = view.tspan = span;
   }
+
+  function centerOnPlayer() {
+    view.tx = traveller.position.x / TILE_SIZE;
+    view.tz = traveller.position.z / TILE_SIZE;
+    clampView();
+  }
+
   function clampView() {
-    view.tspan = clamp(view.tspan, A.minSpan, Math.max(A.maxSpan * 0.25, Math.min(A.maxSpan, view.fit * 1.6)));
-    view.tx = clamp(view.tx, bounds.x0 - 2, bounds.x1 + 2);
-    view.tz = clamp(view.tz, bounds.z0 - 2, bounds.z1 + 2);
+    view.tspan = clamp(view.tspan, A.minSpan, Math.max(A.maxSpan * 0.35, Math.min(A.maxSpan, view.fit * 1.8)));
+    view.tx = clamp(view.tx, bounds.x0 - 3, bounds.x1 + 3);
+    view.tz = clamp(view.tz, bounds.z0 - 3, bounds.z1 + 3);
   }
 
-  // ---- the page: paper, frame, legend ------------------------------------------------------------------------
-  function drawPage() {
-    const g = gfx;
-    const dw = renderer.domElement.width || 1280; const dh = renderer.domElement.height || 720;
-    const k = Math.min(1, A.texture / Math.max(dw, dh));
-    const W = Math.max(64, Math.round(dw * k)); const H = Math.max(64, Math.round(dh * k));
-    const cv = g.pageCanvas;
-    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; g.tPage.dispose(); }
-    const c = cv.getContext('2d');
-    const u = Math.min(W, H) / 100;
-    const rng = mulberry32(0xa71a5 ^ seed);
-    // cream cardstock: mottling, fibres, specks
-    c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
-    c.fillStyle = PAPER; c.fillRect(0, 0, W, H);
-    for (let i = 0; i < 60; i++) {
-      const x = rng() * W; const y = rng() * H; const r = (8 + rng() * 22) * u;
-      const gr = c.createRadialGradient(x, y, 0, x, y, r);
-      const light = rng() < 0.5;
-      gr.addColorStop(0, light ? 'rgba(251, 246, 234, 0.16)' : 'rgba(205, 180, 134, 0.13)'); gr.addColorStop(1, light ? 'rgba(251, 246, 234, 0)' : 'rgba(205, 180, 134, 0)');
-      c.fillStyle = gr; c.fillRect(x - r, y - r, r * 2, r * 2);
-    }
-    c.lineCap = 'round';
-    const fibres = Math.round((W * H) / 520);
-    for (let i = 0; i < fibres; i++) {
-      const x = rng() * W; const y = rng() * H; const a = rng() * Math.PI; const l = (0.5 + rng() * 1.7) * u; const bend = (rng() - 0.5) * l * 0.6;
-      c.strokeStyle = rng() < 0.55 ? `rgba(253, 249, 240, ${0.2 + rng() * 0.3})` : `rgba(176, 146, 100, ${0.1 + rng() * 0.16})`;
-      c.lineWidth = Math.max(0.5, (0.05 + rng() * 0.09) * u);
-      c.beginPath(); c.moveTo(x, y); c.quadraticCurveTo(x + Math.cos(a) * l * 0.5 - Math.sin(a) * bend, y + Math.sin(a) * l * 0.5 + Math.cos(a) * bend, x + Math.cos(a) * l, y + Math.sin(a) * l); c.stroke();
-    }
-    for (let i = 0; i < fibres / 3; i++) { c.fillStyle = `rgba(120, 88, 56, ${0.05 + rng() * 0.12})`; c.fillRect(rng() * W, rng() * H, Math.max(1, 0.1 * u), Math.max(1, 0.1 * u)); }
+  function cellInfo(cx, cz) {
+    try { return wfc.get(cx, cz); } catch { return null; }
+  }
 
-    // ---- legend layout: groups flow into 1-3 rows along the bottom margin
-    const s = progress.summary();
-    const groups = [];
-    groups.push({ label: 'Scraps', kind: 'scraps', w: SCRAP_IDS.length * 1.3 });
-    groups.push({ label: 'Lanterns', kind: 'lamps', w: 2.3 });
-    groups.push({ label: 'Explored', kind: 'cells', w: 2.5 });
-    groups.push({ label: '', kind: 'rose', w: 1.5 });
-    const GAP = 0.7;
-    const margin = Math.max(10, 3.4 * u);
-    const avail = W - margin * 2;
-    let best = null;
-    for (let R = 1; R <= 3; R++) {
-      const total = groups.reduce((a, gq) => a + gq.w + GAP, 0);
-      const rows = [[]]; let acc = 0;
-      for (const gq of groups) {
-        if (rows.length < R && acc > 0 && acc + gq.w * 0.5 > (total / R)) { rows.push([]); acc = 0; }
-        rows[rows.length - 1].push(gq); acc += gq.w + GAP;
+  // ---- Painterly helpers for watercolor strokes & canopies ----
+  function addSocketToPath(path, sockets, X, Y, cx, cz, type) {
+    const pts = [];
+    for (const d of ['n', 'e', 's', 'w']) {
+      if (sockets[d] === type) {
+        const v = DIR_VEC[d];
+        pts.push([X(cx + v[0]), Y(cz + v[1])]);
       }
-      const widest = Math.max(...rows.map((r) => r.reduce((a, gq) => a + gq.w, 0) + (r.length - 1) * GAP));
-      const size = Math.min(avail / widest, 5.6 * u, (H * 0.3) / (rows.length * 1.62));
-      if (!best || size > best.size * 1.12) best = { rows, size };
-      if (best.size >= 3.7 * u) break;
     }
-    const S = best.size; const rowH = S * 1.62;
-    const legendH = best.rows.length * rowH + S * 0.25;
-    frame.x0 = margin; frame.y0 = margin; frame.x1 = W - margin; frame.y1 = H - margin * 0.75 - legendH;
-
-    // ---- neatline round the map
-    c.strokeStyle = INK; c.globalAlpha = 0.8; c.lineWidth = Math.max(1, 0.2 * u);
-    const o1 = 0.55 * u;
-    c.strokeRect(frame.x0 - o1, frame.y0 - o1, frame.x1 - frame.x0 + o1 * 2, frame.y1 - frame.y0 + o1 * 2);
-    c.globalAlpha = 0.55; c.lineWidth = Math.max(0.75, 0.08 * u);
-    c.strokeRect(frame.x0, frame.y0, frame.x1 - frame.x0, frame.y1 - frame.y0);
-    // ticks along the frame, like the degree marks of an atlas plate
-    c.globalAlpha = 0.5; c.beginPath();
-    const tick = (frame.y1 - frame.y0) / 12;
-    for (let x = frame.x0 + tick; x < frame.x1 - 1; x += tick) { c.moveTo(x, frame.y0 - o1); c.lineTo(x, frame.y0); c.moveTo(x, frame.y1 + o1); c.lineTo(x, frame.y1); }
-    for (let y = frame.y0 + tick; y < frame.y1 - 1; y += tick) { c.moveTo(frame.x0 - o1, y); c.lineTo(frame.x0, y); c.moveTo(frame.x1 + o1, y); c.lineTo(frame.x1, y); }
-    c.stroke();
-    c.globalAlpha = 1;
-
-    // ---- legend
-    const label = (text, x, y, px, align = 'left', alpha = 0.72) => {
-      c.save(); c.font = `600 ${px}px ${SERIF}`; c.textAlign = align; c.textBaseline = 'alphabetic'; c.fillStyle = INK; c.globalAlpha = alpha;
-      if ('letterSpacing' in c) c.letterSpacing = (px * 0.16).toFixed(2) + 'px';
-      c.fillText(text.toUpperCase(), x, y); c.restore();
-    };
-    const numeral = (text, x, y, px, align = 'left') => {
-      c.save(); c.font = `italic ${px}px ${SERIF}`; c.textAlign = align; c.textBaseline = 'middle'; c.fillStyle = INK; c.globalAlpha = 0.86;
-      c.fillText(String(text), x, y); c.restore();
-    };
-    let y = frame.y1 + o1 + S * 0.42;
-    for (const row of best.rows) {
-      const rw = row.reduce((a, gq) => a + gq.w, 0) + (row.length - 1) * GAP;
-      let x = W / 2 - (rw * S) / 2;
-      const ly = y + S * 0.3; // label baseline
-      const cy = y + S * 0.48 + S * 0.55; // icon centre line
-      row.forEach((gq, gi) => {
-        if (gi > 0) { // a thin printed rule between groups
-          c.strokeStyle = INK; c.globalAlpha = 0.22; c.lineWidth = Math.max(0.75, 0.07 * u);
-          c.beginPath(); c.moveTo(x - GAP * S * 0.5, y + S * 0.1); c.lineTo(x - GAP * S * 0.5, y + S * 1.5); c.stroke(); c.globalAlpha = 1;
-        }
-        if (gq.label) label(gq.label, x + S * 0.04, ly, Math.max(7, S * 0.21));
-        if (gq.kind === 'scraps') {
-          SCRAP_IDS.forEach((id, i) => {
-            const n = s.scraps[id] || 0;
-            const ix = x + S * 0.42 + i * S * 1.3;
-            c.save(); if (!n) c.globalAlpha = 0.32; drawScrap(c, id, ix, cy, S * 0.78); c.restore();
-            numeral(n, ix + S * 0.46, cy + S * 0.16, Math.max(8, S * 0.36));
-          });
-        } else if (gq.kind === 'lamps') {
-          drawLamp(c, x + S * 0.5, cy, S * 0.17);
-          numeral(s.lanterns, x + S * 1.08, cy + S * 0.02, Math.max(9, S * 0.46));
-        } else if (gq.kind === 'cells') {
-          // a tiny patchwork swatch
-          const q = S * 0.26; const sx = x + S * 0.1; const sy = cy - q;
-          const tones = [BIOME_GROUND.heartland, BIOME_GROUND.desert, BIOME_GROUND.pinewood, BIOME_GROUND.blossom];
-          for (let i = 0; i < 4; i++) { c.fillStyle = tones[i]; c.fillRect(sx + (i % 2) * q, sy + (i >> 1) * q, q, q); }
-          c.strokeStyle = INK; c.globalAlpha = 0.7; c.lineWidth = Math.max(0.75, 0.08 * u); c.strokeRect(sx, sy, q * 2, q * 2); c.globalAlpha = 1;
-          numeral(s.cells, x + S * 0.86, cy + S * 0.02, Math.max(9, S * 0.46));
-        } else if (gq.kind === 'rose') {
-          drawRose(c, x + gq.w * S * 0.5, y + S * 0.86, S * 1.3);
-          label('N', x + gq.w * S * 0.5, y + S * 0.1, Math.max(7, S * 0.2), 'center', 0.8);
-        }
-        x += (gq.w + GAP) * S;
-      });
-      y += rowH;
+    if (!pts.length) return;
+    // Slight organic curve offset per cell so straight grid lanes feel hand-drawn
+    const wobX = (hash(cx, cz, 81) - 0.5) * 0.14;
+    const wobY = (hash(cx, cz, 82) - 0.5) * 0.14;
+    const mx = X(cx + wobX);
+    const my = Y(cz + wobY);
+    if (pts.length === 2) {
+      path.moveTo(pts[0][0], pts[0][1]);
+      path.quadraticCurveTo(mx, my, pts[1][0], pts[1][1]);
+    } else {
+      for (let i = 0; i < pts.length; i++) {
+        path.moveTo(mx, my);
+        path.lineTo(pts[i][0], pts[i][1]);
+      }
     }
-    g.tPage.needsUpdate = true;
-    pageDirty = false;
   }
 
-  // ---- the map: explored cells as a printed patchwork ------------------------------------------------------------
-  function cellInfo(cx, cz) { try { return wfc.get(cx, cz); } catch { return null; } }
-  const ownArt = (id) => { const m = MODELS[id]; const b = m && m.biomes; if (!b) return false; const ks = Object.keys(b).filter((q) => b[q] > 0); return ks.length === 1 && ks[0] !== 'heartland'; };
+  function strokeMergedPath(c, path, width, color) {
+    c.strokeStyle = color;
+    c.lineWidth = width;
+    c.lineCap = 'round';
+    c.lineJoin = 'round';
+    c.stroke(path);
+  }
 
-  function drawMap() {
-    const g = gfx;
-    if (cellsDirty) readCells();
-    buildThumbs();
-    const fa = frameAspect();
-    const TW = fa >= 1 ? A.texture : Math.round(A.texture * fa);
-    const TH = fa >= 1 ? Math.round(A.texture / fa) : A.texture;
-    const cv = g.mapCanvas;
-    if (cv.width !== TW || cv.height !== TH) { cv.width = TW; cv.height = TH; g.layer.width = TW; g.layer.height = TH; g.tMap.dispose(); }
-    const span = view.tspan;
-    const ppc = Math.min(A.thumb * 1.25, TH / (span * 1.5));
-    win.x = view.tx; win.z = view.tz; win.ppc = ppc; win.span = span; win.ok = true;
-    const X = (cx) => (cx - win.x) * ppc + TW / 2;
-    const Y = (cz) => (cz - win.z) * ppc + TH / 2;
-    const cx0 = Math.floor(win.x - TW / 2 / ppc) - 1; const cx1 = Math.ceil(win.x + TW / 2 / ppc) + 1;
-    const cz0 = Math.floor(win.z - TH / 2 / ppc) - 1; const cz1 = Math.ceil(win.z + TH / 2 / ppc) + 1;
-    const has = (cx, cz) => cells.has(key(cx, cz));
-    const c = cv.getContext('2d');
-    c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
-    c.clearRect(0, 0, TW, TH);
+  function drawWatercolorPond(c, x, y, r, isFrozen) {
+    const count = 9;
+    const pts = [];
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * TAU;
+      const wob = 1 + Math.sin(a * 3 + x * 0.08) * 0.12 + Math.cos(a * 2 - y * 0.08) * 0.09;
+      pts.push([Math.cos(a) * r * wob, Math.sin(a) * r * wob]);
+    }
+    const makeSmoothClosed = (scale) => {
+      c.beginPath();
+      const n = pts.length;
+      const mid = (p, q) => [(p[0] + q[0]) * 0.5 * scale + x, (p[1] + q[1]) * 0.5 * scale + y];
+      const m0 = mid(pts[n - 1], pts[0]);
+      c.moveTo(m0[0], m0[1]);
+      for (let i = 0; i < n; i++) {
+        const cp = pts[i];
+        const m = mid(cp, pts[(i + 1) % n]);
+        c.quadraticCurveTo(x + cp[0] * scale, y + cp[1] * scale, m[0], m[1]);
+      }
+      c.closePath();
+    };
+    c.save();
+    makeSmoothClosed(1.25);
+    c.fillStyle = isFrozen ? 'rgba(174, 206, 224, 0.34)' : 'rgba(78, 118, 98, 0.28)';
+    c.fill();
+    makeSmoothClosed(1.0);
+    c.fillStyle = isFrozen ? '#94bfd6' : '#3d8ea0';
+    c.fill();
+    makeSmoothClosed(0.64);
+    c.fillStyle = isFrozen ? 'rgba(232, 246, 255, 0.52)' : 'rgba(156, 226, 226, 0.42)';
+    c.fill();
+    c.restore();
+  }
 
-    // faint graticule on the blank paper
-    c.strokeStyle = INK; c.globalAlpha = 0.075; c.lineWidth = Math.max(0.75, ppc * 0.012);
-    const stepG = ppc < 14 ? 4 : ppc < 28 ? 2 : 1;
+  function drawMiniatureBridge(c, x, y, rot, ppc) {
+    const bw = ppc * 0.34;
+    const bh = ppc * 0.54;
+    c.save();
+    c.translate(x, y);
+    c.rotate(((rot || 0) * Math.PI) / 2);
+    // Water drop shadow
+    c.fillStyle = 'rgba(16, 28, 32, 0.32)';
+    c.fillRect(-bw * 0.5 + ppc * 0.03, -bh * 0.5 + ppc * 0.04, bw, bh);
+    // Timber deck
+    c.fillStyle = '#a3754a';
+    c.fillRect(-bw * 0.5, -bh * 0.5, bw, bh);
+    // Plank lines
+    c.strokeStyle = 'rgba(72, 46, 24, 0.52)';
+    c.lineWidth = Math.max(0.8, ppc * 0.016);
     c.beginPath();
-    for (let x = Math.ceil(cx0 / stepG) * stepG; x <= cx1; x += stepG) { c.moveTo(X(x - 0.5), 0); c.lineTo(X(x - 0.5), TH); }
-    for (let z = Math.ceil(cz0 / stepG) * stepG; z <= cz1; z += stepG) { c.moveTo(0, Y(z - 0.5)); c.lineTo(TW, Y(z - 0.5)); }
-    c.stroke(); c.globalAlpha = 1;
+    for (let i = -2; i <= 2; i++) {
+      const py = (i / 3) * bh * 0.48;
+      c.moveTo(-bw * 0.44, py);
+      c.lineTo(bw * 0.44, py);
+    }
+    c.stroke();
+    // Side rails
+    c.fillStyle = '#5c3c22';
+    const rw = Math.max(1.2, bw * 0.14);
+    c.fillRect(-bw * 0.52, -bh * 0.52, rw, bh * 1.04);
+    c.fillRect(bw * 0.52 - rw, -bh * 0.52, rw, bh * 1.04);
+    c.restore();
+  }
 
-    // 1. the print: explored cells plus their fringe, on a work layer
-    const l = g.layer.getContext('2d');
-    l.setTransform(1, 0, 0, 1, 0, 0); l.globalAlpha = 1; l.globalCompositeOperation = 'source-over';
-    l.clearRect(0, 0, TW, TH);
-    const th = g.thumbs;
-    const list = [];
+  function drawWatercolorCanopy(c, x, y, r, pal, cx, cz, idx) {
+    const h0 = hash(cx, cz, 40 + idx * 7);
+    const h1 = hash(cx, cz, 41 + idx * 7);
+
+    // Organic fluffy watercolor crown built from irregular overlapping soft brush tufts (no hard marble rings)
+    const tuftBlob = (bx, by, br, col, alpha) => {
+      c.fillStyle = col;
+      c.globalAlpha = alpha;
+      c.beginPath();
+      for (let k = 0; k < 5; k++) {
+        const a = h0 * TAU + (k / 5) * TAU + bx * 0.05;
+        const d = br * (0.28 + hash(cx + k, cz + idx, 52 + k) * 0.24);
+        const tr = br * (0.56 + hash(cx + idx, cz + k, 58 + k) * 0.22);
+        const px = bx + Math.cos(a) * d;
+        const py = by + Math.sin(a) * d;
+        c.moveTo(px + tr, py);
+        c.arc(px, py, tr, 0, TAU);
+      }
+      c.fill();
+    };
+
+    // 1. Soft watercolor ground cast shadow (lower-right)
+    tuftBlob(x + r * 0.22, y + r * 0.26, r * 0.92, 'rgba(16, 22, 14, 1)', 0.16);
+
+    // 2. Deep foliage base wash
+    tuftBlob(x + r * 0.04, y + r * 0.05, r * 0.94, pal.leafShadowColor, 0.62);
+
+    // 3. Rich mid-tone watercolor crown clusters
+    tuftBlob(x, y, r * 0.86, pal.leafMidColor, 0.72);
+
+    // 4. Sunlit highlight tufts toward upper-left
+    tuftBlob(x - r * (0.16 + h1 * 0.08), y - r * (0.18 + h0 * 0.08), r * 0.62, pal.leafLightColor, 0.68);
+
+    // 5. Tiny delicate dappled leaf flecks around rim
+    c.fillStyle = pal.leafLightColor;
+    c.globalAlpha = 0.55;
+    for (let k = 0; k < 3; k++) {
+      const a = h1 * TAU + k * 2.1;
+      const dist = r * (0.78 + hash(cx, cz, 75 + k) * 0.28);
+      c.beginPath();
+      c.arc(x + Math.cos(a) * dist, y + Math.sin(a) * dist, Math.max(0.8, r * 0.13), 0, TAU);
+      c.fill();
+    }
+    c.globalAlpha = 1;
+  }
+
+  function redrawMapBuffer() {
+    if (!bufCanvas) return;
+    if (cellsDirty) readCells();
+
+    const fa = canvasAspect();
+    const span = view.tspan * 1.65;
+    const BH = clamp(Math.round(A.maxBufPx / Math.max(1, fa)), 512, A.maxBufPx);
+    const BW = clamp(Math.round(BH * fa), 512, A.maxBufPx);
+    if (bufCanvas.width !== BW || bufCanvas.height !== BH) {
+      bufCanvas.width = BW;
+      bufCanvas.height = BH;
+      layerCanvas.width = BW;
+      layerCanvas.height = BH;
+    }
+
+    const ppc = BH / Math.max(1, span);
+    buf.x = view.tx;
+    buf.z = view.tz;
+    buf.ppc = ppc;
+    buf.span = span;
+    buf.ok = true;
+    bufDirty = false;
+    zoomIdle = 0;
+
+    const X = (cx) => (cx - buf.x) * ppc + BW * 0.5;
+    const Y = (cz) => (cz - buf.z) * ppc + BH * 0.5;
+    const cx0 = Math.floor(buf.x - (BW * 0.5) / ppc) - 2;
+    const cx1 = Math.ceil(buf.x + (BW * 0.5) / ppc) + 2;
+    const cz0 = Math.floor(buf.z - (BH * 0.5) / ppc) - 2;
+    const cz1 = Math.ceil(buf.z + (BH * 0.5) / ppc) + 2;
+    const has = (cx, cz) => cells.has(key(cx, cz));
+
+    // ---- 1. Seamless Watercolor Biome Ground Wash (smooth biomeWeights interpolation + mottling) ----
+    const SUB = 4; // samples per cell
+    const gw = Math.max(8, (cx1 - cx0 + 1) * SUB);
+    const gh = Math.max(8, (cz1 - cz0 + 1) * SUB);
+    groundCanvas.width = gw;
+    groundCanvas.height = gh;
+    const gctx = groundCanvas.getContext('2d');
+    const gimg = gctx.createImageData(gw, gh);
+    const gd = gimg.data;
+
+    for (let py = 0; py < gh; py++) {
+      const wz = cz0 - 0.5 + (py + 0.5) / SUB;
+      for (let px = 0; px < gw; px++) {
+        const wx = cx0 - 0.5 + (px + 0.5) / SUB;
+        biomeWeights(seed, wx, wz, wBuf, 1.15);
+        let r = 0; let g = 0; let b = 0;
+        for (let i = 0; i < BIOMES.length; i++) {
+          const w = wBuf[i];
+          r += BIOME_RGB[i][0] * w;
+          g += BIOME_RGB[i][1] * w;
+          b += BIOME_RGB[i][2] * w;
+        }
+        // Subtle wet-on-wet watercolor wash variation + pale sakura blossom kiss
+        const mottle = (vnoise(seed, wx * 0.9, wz * 0.9, 91) - 0.5) * 18 + (vnoise(seed, wx * 2.4, wz * 2.4, 92) - 0.5) * 10;
+        const blossomWash = wBuf[3] * Math.max(0, vnoise(seed, wx * 1.3, wz * 1.3, 93) - 0.45) * 0.55;
+        r = r * (1 - blossomWash) + 240 * blossomWash + mottle;
+        g = g * (1 - blossomWash) + 198 * blossomWash + mottle;
+        b = b * (1 - blossomWash) + 212 * blossomWash + mottle;
+
+        const idx = (py * gw + px) * 4;
+        gd[idx] = clamp(Math.round(r), 0, 255);
+        gd[idx + 1] = clamp(Math.round(g), 0, 255);
+        gd[idx + 2] = clamp(Math.round(b), 0, 255);
+        gd[idx + 3] = 255;
+      }
+    }
+    gctx.putImageData(gimg, 0, 0);
+
+    const l = layerCanvas.getContext('2d');
+    l.setTransform(1, 0, 0, 1, 0, 0);
+    l.globalAlpha = 1;
+    l.globalCompositeOperation = 'source-over';
+    l.clearRect(0, 0, BW, BH);
+    l.imageSmoothingEnabled = true;
+    l.imageSmoothingQuality = 'high';
+    l.drawImage(groundCanvas, X(cx0 - 0.5), Y(cz0 - 0.5), (cx1 - cx0 + 1) * ppc, (cz1 - cz0 + 1) * ppc);
+
+    // Gather visible cells (explored + 1-ring fringe so rivers/paths don't clip mid-feather)
+    const activeCells = [];
+    const exploredCells = [];
     for (let cz = cz0; cz <= cz1; cz++) {
       for (let cx = cx0; cx <= cx1; cx++) {
         const mine = has(cx, cz);
-        if (!mine && !(has(cx - 1, cz) || has(cx + 1, cz) || has(cx, cz - 1) || has(cx, cz + 1) || has(cx - 1, cz - 1) || has(cx + 1, cz - 1) || has(cx - 1, cz + 1) || has(cx + 1, cz + 1))) continue;
+        let near = mine;
+        if (!near) {
+          for (let dz = -1; dz <= 1 && !near; dz++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              if (has(cx + dx, cz + dz)) { near = true; break; }
+            }
+          }
+        }
+        if (!near) continue;
         const info = cellInfo(cx, cz);
         if (!info) continue;
         const biome = info.biome || cells.get(key(cx, cz)) || 'heartland';
-        const x = X(cx - 0.5); const y = Y(cz - 0.5); const sz = ppc + 0.6;
-        const idx = th ? th.index.get(info.model) : undefined;
-        if (th && idx !== undefined) {
-          l.save();
-          l.translate(X(cx), Y(cz)); l.rotate((info.rot || 0) * Math.PI / 2);
-          l.drawImage(th.canvas, (idx % th.cols) * th.S + 1, Math.floor(idx / th.cols) * th.S + 1, th.S - 2, th.S - 2, -sz / 2, -sz / 2, sz, sz);
-          l.restore();
-          if (!ownArt(info.model)) {
-            for (const w of BIOME_WASH[biome] || []) { l.globalCompositeOperation = w[0]; l.globalAlpha = w[2]; l.fillStyle = w[1]; l.fillRect(x, y, sz, sz); }
-            l.globalCompositeOperation = 'source-over'; l.globalAlpha = 1;
-          }
-        } else {
-          l.fillStyle = BIOME_GROUND[biome] || BIOME_GROUND.heartland; l.fillRect(x, y, sz, sz);
-        }
-        if (mine) list.push(cx, cz, info);
+        activeCells.push({ cx, cz, info, biome, mine });
+        if (mine) exploredCells.push({ cx, cz });
       }
     }
-    // a thin veil of paper keeps the print matte and a little faded, like an old plate
-    l.globalAlpha = 0.16; l.fillStyle = PAPER; l.fillRect(0, 0, TW, TH); l.globalAlpha = 1;
 
-    // 2. soft torn edge: keep the print only where the land is explored (low-res mask, smoothed on upscale)
-    const MS = 4; const mw = (cx1 - cx0 + 1) * MS; const mh = (cz1 - cz0 + 1) * MS;
-    g.mask.width = mw; g.mask.height = mh;
-    const m = g.mask.getContext('2d');
-    m.fillStyle = '#fff';
-    for (let i = 0; i < list.length; i += 3) {
-      const cx = list[i]; const cz = list[i + 1];
-      // ragged by a deterministic nibble on the open sides
-      const n = has(cx, cz - 1) ? 0 : hash(cx, cz, 1) < 0.5 ? 0 : 1; const so = has(cx, cz + 1) ? 0 : hash(cx, cz, 2) < 0.5 ? 0 : 1;
-      const we = has(cx - 1, cz) ? 0 : hash(cx, cz, 3) < 0.5 ? 0 : 1; const ea = has(cx + 1, cz) ? 0 : hash(cx, cz, 4) < 0.5 ? 0 : 1;
-      m.fillRect((cx - cx0) * MS - 1 + we, (cz - cz0) * MS - 1 + n, MS + 2 - we - ea, MS + 2 - n - so);
+    // ---- 2. Flowing Watercolor Rivers & Ponds (merged Path2D per style -> zero seam overlap) ----
+    const warmRiver = new Path2D();
+    const coldRiver = new Path2D();
+    for (const item of activeCells) {
+      const { cx, cz, info, biome } = item;
+      const so = info.sockets;
+      if (so) {
+        addSocketToPath(biome === 'snow' ? coldRiver : warmRiver, so, X, Y, cx, cz, 'river');
+      }
     }
-    l.globalCompositeOperation = 'destination-in'; l.imageSmoothingEnabled = true; l.imageSmoothingQuality = 'high';
-    l.drawImage(g.mask, X(cx0 - 0.5), Y(cz0 - 0.5), (cx1 - cx0 + 1) * ppc, (cz1 - cz0 + 1) * ppc);
-    l.globalCompositeOperation = 'source-over';
-    c.drawImage(g.layer, 0, 0);
+    strokeMergedPath(l, warmRiver, Math.max(4, ppc * 0.38), 'rgba(72, 114, 96, 0.32)');
+    strokeMergedPath(l, warmRiver, Math.max(2.6, ppc * 0.25), '#3d8ea0');
+    strokeMergedPath(l, warmRiver, Math.max(1, ppc * 0.085), 'rgba(164, 232, 232, 0.42)');
 
-    // 3. ink: the coast line round the explored land (corner points are shared, so the wobbling line is continuous)
-    const jx = (vx, vz) => X(vx - 0.5 + (hash(vx, vz, 11) - 0.5) * 0.2);
-    const jz = (vx, vz) => Y(vz - 0.5 + (hash(vx, vz, 12) - 0.5) * 0.2);
-    const coast = new Path2D();
-    const edge = (ax, az, bx, bz, k) => {
-      const x0 = jx(ax, az); const y0 = jz(ax, az); const x1 = jx(bx, bz); const y1 = jz(bx, bz);
-      const w = (hash(ax + bx, az + bz, 13 + k) - 0.5) * 0.22 * ppc;
-      const nx = -(y1 - y0); const ny = x1 - x0; const nl = Math.hypot(nx, ny) || 1;
-      coast.moveTo(x0, y0); coast.quadraticCurveTo((x0 + x1) / 2 + (nx / nl) * w, (y0 + y1) / 2 + (ny / nl) * w, x1, y1);
+    strokeMergedPath(l, coldRiver, Math.max(4, ppc * 0.38), 'rgba(164, 194, 214, 0.36)');
+    strokeMergedPath(l, coldRiver, Math.max(2.6, ppc * 0.25), '#92bdd4');
+    strokeMergedPath(l, coldRiver, Math.max(1, ppc * 0.085), 'rgba(232, 246, 255, 0.5)');
+
+    for (const item of activeCells) {
+      const { cx, cz, info, biome } = item;
+      if (info.model === 'river_source') {
+        drawWatercolorPond(l, X(cx), Y(cz), ppc * 0.2, biome === 'snow');
+      } else if (info.model === 'pond') {
+        drawWatercolorPond(l, X(cx), Y(cz), ppc * 0.31, false);
+      } else if (info.model === 'desert_oasis') {
+        drawWatercolorPond(l, X(cx + 0.06), Y(cz + 0.08), ppc * 0.26, false);
+      } else if (info.model === 'frozen_pond') {
+        drawWatercolorPond(l, X(cx + 0.04), Y(cz + 0.1), ppc * 0.29, true);
+      }
+    }
+
+    // ---- 3. Winding Sunlit Trails & Miniature Bridges (merged Path2D -> seamless trails) ----
+    const pathGroups = {
+      heartland: new Path2D(),
+      desert: new Path2D(),
+      snow: new Path2D(),
+      blossom: new Path2D(),
+      pinewood: new Path2D(),
     };
-    for (let i = 0; i < list.length; i += 3) {
-      const cx = list[i]; const cz = list[i + 1];
-      if (!has(cx, cz - 1)) edge(cx, cz, cx + 1, cz, 0);
-      if (!has(cx, cz + 1)) edge(cx, cz + 1, cx + 1, cz + 1, 0);
-      if (!has(cx - 1, cz)) edge(cx, cz, cx, cz + 1, 1);
-      if (!has(cx + 1, cz)) edge(cx + 1, cz, cx + 1, cz + 1, 1);
+    const allPaths = new Path2D();
+    for (const item of activeCells) {
+      const { cx, cz, info, biome } = item;
+      const so = info.sockets;
+      if (so) {
+        addSocketToPath(allPaths, so, X, Y, cx, cz, 'path');
+        addSocketToPath(pathGroups[biome] || pathGroups.heartland, so, X, Y, cx, cz, 'path');
+      }
     }
-    c.lineCap = 'round'; c.lineJoin = 'round'; c.strokeStyle = INK;
-    c.globalAlpha = 0.1; c.lineWidth = Math.max(3, ppc * 0.3); c.stroke(coast);
-    c.globalAlpha = 0.1; c.lineWidth = Math.max(2, ppc * 0.13); c.stroke(coast);
-    c.globalAlpha = 0.78; c.lineWidth = Math.max(1.1, ppc * 0.035); c.stroke(coast);
+    strokeMergedPath(l, allPaths, Math.max(2.4, ppc * 0.21), 'rgba(78, 68, 46, 0.24)');
+    for (const [bKey, p2d] of Object.entries(pathGroups)) {
+      strokeMergedPath(l, p2d, Math.max(1.5, ppc * 0.135), PATH_COLORS[bKey] || PATH_COLORS.heartland);
+    }
+    for (const item of activeCells) {
+      const { cx, cz, info } = item;
+      if (info.model === 'bridge') {
+        drawMiniatureBridge(l, X(cx), Y(cz), info.rot, ppc);
+      }
+    }
 
-    // dashed lanes inked over the print
-    if (A.inkPaths || !th) {
-      const lanes = new Path2D(); const water = new Path2D();
-      const DX = { n: 0, e: 1, s: 0, w: -1 }; const DZ = { n: -1, e: 0, s: 1, w: 0 };
-      for (let i = 0; i < list.length; i += 3) {
-        const cx = list[i]; const cz = list[i + 1]; const so = list[i + 2].sockets;
-        if (!so) continue;
-        for (const d in DX) {
-          const p = so[d] === 'path' ? lanes : so[d] === 'river' ? water : null;
-          if (!p) continue;
-          p.moveTo(X(cx), Y(cz)); p.lineTo(X(cx + DX[d] * 0.5), Y(cz + DZ[d] * 0.5));
+    // ---- 4. Top-Down Watercolor Tree Canopies ----
+    if (ppc >= 10) {
+      for (const item of activeCells) {
+        const { cx, cz, info, biome } = item;
+        if (info.model === 'bridge') continue;
+
+        let count = 0;
+        if (DENSE_FOREST.has(info.model)) count = 3 + Math.floor(hash(cx, cz, 10) * 3);
+        else if (LIGHT_FOREST.has(info.model)) count = 2 + Math.floor(hash(cx, cz, 10) * 2);
+        else if (MEADOW_ACCENT.has(info.model) || info.model === 'meadow' || info.model === 'snow_drifts') {
+          count = hash(cx, cz, 11) < 0.58 ? (1 + Math.floor(hash(cx, cz, 12) * 2)) : 0;
+        } else if (hash(cx, cz, 13) < 0.38) {
+          count = 1;
+        }
+        if (biome === 'desert' && count > 2) count = 2;
+
+        const so = info.sockets;
+        const hasWaterCenter = info.model === 'pond' || info.model === 'desert_oasis' || info.model === 'frozen_pond' || info.model === 'river_source';
+
+        for (let i = 0; i < count; i++) {
+          const ux = (hash(cx, cz, 20 + i * 3) - 0.5) * 0.78;
+          const uz = (hash(cx, cz, 21 + i * 3) - 0.5) * 0.78;
+
+          // Keep trails, rivers and pond centers clear
+          if (hasWaterCenter && Math.hypot(ux, uz) < 0.34) continue;
+          if (so) {
+            if ((so.n !== 'grass' || so.s !== 'grass') && Math.abs(ux) < 0.22 && ((uz < 0.12 && so.n !== 'grass') || (uz > -0.12 && so.s !== 'grass'))) continue;
+            if ((so.e !== 'grass' || so.w !== 'grass') && Math.abs(uz) < 0.22 && ((ux > -0.12 && so.e !== 'grass') || (ux < 0.12 && so.w !== 'grass'))) continue;
+          }
+
+          const rVal = hash(cx, cz, 30 + i * 5);
+          const strayR = hash(cx, cz, 31 + i * 5);
+          const palKey = chooseTreePaletteKey(biome, rVal, null, 0.08, strayR);
+          const pal = BASE_PALETTES[palKey] || BASE_PALETTES.heartland;
+          const rad = ppc * (biome === 'desert' ? 0.095 : 0.13 + hash(cx, cz, 32 + i * 5) * 0.08);
+          drawWatercolorCanopy(l, X(cx + ux), Y(cz + uz), rad, pal, cx, cz, i);
         }
       }
-      if (!th) { c.globalAlpha = 0.6; c.strokeStyle = P.teal || '#5e9c9a'; c.lineWidth = Math.max(1.5, ppc * 0.2); c.stroke(water); }
-      c.globalAlpha = 0.62; c.strokeStyle = INK; c.lineWidth = Math.max(1, ppc * 0.034);
-      c.setLineDash([ppc * 0.11, ppc * 0.09]); c.stroke(lanes); c.setLineDash([]);
     }
-    c.globalAlpha = 1;
 
-    // 4. marks: lanterns, the traveller's pin (sized for the zoom they were drawn at)
-    const mark = Math.max(1.1, span * 0.075) * ppc;
-    for (const p of lamps.values()) {
-      const x = X(p[0]); const y = Y(p[1]);
-      if (x > -20 && y > -20 && x < TW + 20 && y < TH + 20) drawLamp(c, x, y, Math.max(2, mark * 0.07));
+    // ---- 5. Organic Cloud-Brush Fog-of-War Mask (Zero Square Staircases) ----
+    maskCanvas.width = BW;
+    maskCanvas.height = BH;
+    const m = maskCanvas.getContext('2d');
+    m.clearRect(0, 0, BW, BH);
+
+    const paintCloudBlob = (px, py, rad) => {
+      const gr = m.createRadialGradient(px, py, rad * 0.28, px, py, rad);
+      gr.addColorStop(0, 'rgba(255, 255, 255, 1)');
+      gr.addColorStop(0.55, 'rgba(255, 255, 255, 0.94)');
+      gr.addColorStop(0.82, 'rgba(255, 255, 255, 0.42)');
+      gr.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      m.fillStyle = gr;
+      m.beginPath();
+      m.arc(px, py, rad, 0, TAU);
+      m.fill();
+    };
+
+    for (const { cx, cz } of exploredCells) {
+      const px = X(cx);
+      const py = Y(cz);
+      paintCloudBlob(px, py, ppc * 0.98);
+      // 3 organic irregular brush lobes so boundaries feel hand-painted, never grid-aligned
+      for (let k = 0; k < 3; k++) {
+        const a = hash(cx, cz, 60 + k) * TAU;
+        const d = (0.18 + hash(cx, cz, 65 + k) * 0.22) * ppc;
+        paintCloudBlob(px + Math.cos(a) * d, py + Math.sin(a) * d, ppc * (0.68 + hash(cx, cz, 70 + k) * 0.2));
+      }
+      // Smoothly bridge orthogonal & diagonal neighbors so there are no pinched gaps
+      for (const [dx, dz] of [[1, 0], [0, 1], [1, 1], [-1, 1]]) {
+        if (has(cx + dx, cz + dz)) {
+          paintCloudBlob(X(cx + dx * 0.5), Y(cz + dz * 0.5), ppc * 0.78);
+        }
+      }
     }
-    const md = traveller.moveDir || { x: 0, z: -1 };
-    drawPin(c, X(traveller.position.x / TILE_SIZE), Y(traveller.position.z / TILE_SIZE), mark * 0.8, md.x, md.z);
 
-    g.tMap.needsUpdate = true;
-    mapDirty = false;
+    l.globalCompositeOperation = 'destination-in';
+    l.drawImage(maskCanvas, 0, 0);
+    l.globalCompositeOperation = 'source-over';
+
+    // Composite into bufCanvas with a soft misty outer halo
+    const bc = bufCanvas.getContext('2d');
+    bc.setTransform(1, 0, 0, 1, 0, 0);
+    bc.clearRect(0, 0, BW, BH);
+    bc.save();
+    bc.filter = `blur(${Math.max(4, Math.round(ppc * 0.14))}px)`;
+    bc.globalAlpha = 0.22;
+    bc.drawImage(maskCanvas, 0, 0);
+    bc.restore();
+    bc.drawImage(layerCanvas, 0, 0);
   }
 
-  function syncUniforms(e) {
-    const U = gfx.mat.uniforms;
-    const W = gfx.pageCanvas.width; const H = gfx.pageCanvas.height;
-    const cpp = view.span / Math.max(1, frame.y1 - frame.y0); // cells per page pixel
-    U.uView.value.set(view.x, view.z, cpp * W, cpp * H);
-    U.uWin.value.set(win.x, win.z, win.ppc / gfx.mapCanvas.width, win.ppc / gfx.mapCanvas.height);
-    U.uFrame.value.set(frame.x0 / W, 1 - frame.y1 / H, frame.x1 / W, 1 - frame.y0 / H);
-    U.uFeather.value.set(1.5 / W, 1.5 / H);
-    U.uAspect.value = W / H;
-    U.uSlide.value.set(0, -(1 - e) * 2.75, (1 - e) * -0.07);
-    U.uNight.value = night;
-  }
-
-  /** Does the drawn window still cover the view at a fair resolution? */
-  function windowStale() {
-    if (!win.ok) return 2;
-    const tw = gfx.mapCanvas.width / win.ppc; const thh = gfx.mapCanvas.height / win.ppc;
-    const vh = view.span; const vw = vh * frameAspect();
-    if (Math.abs(view.x - win.x) + vw / 2 > tw / 2 || Math.abs(view.z - win.z) + vh / 2 > thh / 2) return 2; // the view left the window
-    const r = view.tspan / win.span;
-    if (r < 0.62 || r > 1.25 || Math.abs(view.tx - win.x) > vw * 0.2 || Math.abs(view.tz - win.z) > vh * 0.2) return 1; // worth a redraw once the hand rests
+  function bufferStale() {
+    if (!buf.ok || bufDirty) return 2;
+    const fa = canvasAspect();
+    const bw = buf.span * fa;
+    const bh = buf.span;
+    const vw = view.span * fa;
+    const vh = view.span;
+    if (Math.abs(view.x - buf.x) + vw * 0.5 > bw * 0.48 || Math.abs(view.z - buf.z) + vh * 0.5 > bh * 0.48) return 2;
+    const r = view.tspan / (buf.span / 1.65);
+    if (r < 0.65 || r > 1.38) return 1;
     return 0;
+  }
+
+  function drawKonohaEmblem(c, x, y, r, dx, dz) {
+    c.save();
+    // Facing chevron
+    const l = Math.hypot(dx, dz) || 1;
+    const ax = dx / l;
+    const az = dz / l;
+    c.fillStyle = '#efe5cf';
+    c.globalAlpha = 0.94;
+    c.beginPath();
+    c.moveTo(x + ax * r * 1.85, y + az * r * 1.85);
+    c.lineTo(x + ax * r * 1.0 - az * r * 0.55, y + az * r * 1.0 + ax * r * 0.55);
+    c.lineTo(x + ax * r * 1.0 + az * r * 0.55, y + az * r * 1.0 - ax * r * 0.55);
+    c.closePath();
+    c.fill();
+
+    // Soft firefly aura
+    const aura = c.createRadialGradient(x, y, 0, x, y, r * 2.6);
+    aura.addColorStop(0, 'rgba(218, 198, 138, 0.52)');
+    aura.addColorStop(0.55, 'rgba(138, 168, 118, 0.22)');
+    aura.addColorStop(1, 'rgba(138, 168, 118, 0)');
+    c.fillStyle = aura;
+    c.beginPath();
+    c.arc(x, y, r * 2.6, 0, TAU);
+    c.fill();
+
+    // Stylized 3-leaf cluster badge
+    c.globalAlpha = 1;
+    c.fillStyle = '#789e62';
+    c.strokeStyle = '#1b211a';
+    c.lineWidth = Math.max(1.5, r * 0.18);
+    for (let i = 0; i < 3; i++) {
+      const ang = (i / 3) * TAU - Math.PI / 2;
+      c.save();
+      c.translate(x + Math.cos(ang) * r * 0.36, y + Math.sin(ang) * r * 0.36);
+      c.rotate(ang);
+      c.beginPath();
+      c.ellipse(0, 0, r * 0.52, r * 0.3, 0, 0, TAU);
+      c.fill();
+      c.stroke();
+      c.restore();
+    }
+    c.fillStyle = '#f4edd6';
+    c.beginPath();
+    c.arc(x, y, r * 0.28, 0, TAU);
+    c.fill();
+    c.restore();
+  }
+
+  function renderMapCanvas() {
+    if (!canvasEl || !ctx2d || (!want && t <= 0)) return;
+    if (cellsDirty || !buf.ok || bufDirty) redrawMapBuffer();
+
+    const rect = canvasEl.getBoundingClientRect();
+    const cssW = Math.max(64, rect.width || window.innerWidth);
+    const cssH = Math.max(64, rect.height || window.innerHeight);
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const W = Math.round(cssW * dpr);
+    const H = Math.round(cssH * dpr);
+
+    if (canvasEl.width !== W || canvasEl.height !== H) {
+      canvasEl.width = W;
+      canvasEl.height = H;
+    }
+
+    const c = ctx2d;
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.clearRect(0, 0, W, H);
+
+    // Soft atmospheric woodland mist clouds in the dark unexplored void (no rigid grid)
+    const mist = c.createRadialGradient(W * 0.5, H * 0.5, H * 0.1, W * 0.5, H * 0.5, Math.max(W, H) * 0.65);
+    mist.addColorStop(0, 'rgba(64, 78, 60, 0.12)');
+    mist.addColorStop(0.55, 'rgba(34, 42, 32, 0.06)');
+    mist.addColorStop(1, 'rgba(12, 15, 11, 0.22)');
+    c.fillStyle = mist;
+    c.fillRect(0, 0, W, H);
+
+    // Blit cached watercolor painting aligned to current pan/zoom
+    const ppc = H / Math.max(1, view.span);
+    if (buf.ok && bufCanvas) {
+      const dx = W * 0.5 + (buf.x - view.x) * ppc - (bufCanvas.width * 0.5 * ppc) / buf.ppc;
+      const dy = H * 0.5 + (buf.z - view.z) * ppc - (bufCanvas.height * 0.5 * ppc) / buf.ppc;
+      const dw = (bufCanvas.width * ppc) / buf.ppc;
+      const dh = (bufCanvas.height * ppc) / buf.ppc;
+      c.imageSmoothingEnabled = true;
+      c.imageSmoothingQuality = 'high';
+      c.drawImage(bufCanvas, dx, dy, dw, dh);
+    }
+
+    // Live Konoha emblem pin
+    const md = traveller.moveDir || { x: 0, z: -1 };
+    const px = W * 0.5 + (traveller.position.x / TILE_SIZE - view.x) * ppc;
+    const py = H * 0.5 + (traveller.position.z / TILE_SIZE - view.z) * ppc;
+    const pinR = clamp(ppc * 0.21, 9 * dpr, 19 * dpr);
+    drawKonohaEmblem(c, px, py, pinR, md.x, md.z);
   }
 
   const ease = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
 
   function liftCamera(e) {
     if (!follow || !follow.setPose || !basePose) return;
-    if (e <= 0) { follow.setPose(basePose); return; }
-    const d = basePose.distance ?? CONFIG.camera.distance; const p = basePose.pitchDeg ?? CONFIG.camera.pitchDeg;
-    follow.setPose({ ...basePose, distance: d * (1 + A.lift * e), pitchDeg: p + (Math.max(p, A.liftPitch) - p) * e, driftAmp: (basePose.driftAmp || 0) * (1 - e) });
+    if (e <= 0) {
+      follow.setPose(basePose);
+      return;
+    }
+    const d = basePose.distance ?? CONFIG.camera.distance;
+    const p = basePose.pitchDeg ?? CONFIG.camera.pitchDeg;
+    follow.setPose({
+      ...basePose,
+      distance: d * (1 + A.lift * e),
+      pitchDeg: p + (Math.max(p, A.liftPitch) - p) * e,
+      driftAmp: (basePose.driftAmp || 0) * (1 - e),
+    });
   }
 
   function setOpen(v) {
     v = !!v;
     if (v === want || headless) return;
+    if (v && canToggleFn && !canToggleFn()) return;
     want = v;
     if (v) {
-      ensureGfx();
+      ensureUI();
+      if (hideTimer) { clearTimeout(hideTimer); hideTimer = 0; }
       if (t <= 0 && follow) basePose = follow.pose;
-      progress.save && loadLamps();
-      night = t > 0 ? night : nightGoal();
       readCells();
-      drawPage(); // sets the frame
       fitView();
-      drawMap();
+      bufDirty = true;
+      overlayEl.style.display = 'flex';
+      requestAnimationFrame(() => {
+        if (want && overlayEl) overlayEl.classList.add('open');
+      });
+      renderMapCanvas();
       held.clear();
     } else {
-      held.clear(); drag = null;
+      held.clear();
+      drag = null;
+      if (overlayEl) {
+        overlayEl.classList.remove('open');
+        hideTimer = setTimeout(() => {
+          if (!want && overlayEl) overlayEl.style.display = 'none';
+        }, 300);
+      }
       if (controls && controls.clearTarget) controls.clearTarget();
     }
   }
 
-  // ---- input (only consumed while the page is open) ----------------------------------------------------------------
-  const PAN = { KeyW: [0, -1], ArrowUp: [0, -1], KeyS: [0, 1], ArrowDown: [0, 1], KeyA: [-1, 0], ArrowLeft: [-1, 0], KeyD: [1, 0], ArrowRight: [1, 0] };
+  const offs = [
+    bus.on('game:explore', () => { cellsDirty = true; bufDirty = true; }),
+    bus.on('game:reset', () => { cellsDirty = true; bufDirty = true; }),
+    bus.on('resize', () => { bufDirty = true; }),
+  ];
+
+  // ---- Input: M key toggles map, Esc closes, C recenters ----
+  const PAN = {
+    KeyW: [0, -1], ArrowUp: [0, -1],
+    KeyS: [0, 1], ArrowDown: [0, 1],
+    KeyA: [-1, 0], ArrowLeft: [-1, 0],
+    KeyD: [1, 0], ArrowRight: [1, 0],
+  };
   let drag = null;
+
   function onKeyDown(e) {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.code === 'Tab' || e.code === 'KeyE') {
+    const tag = document.activeElement?.tagName;
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+
+    if (e.code === 'KeyM') {
+      if (!want && canToggleFn && !canToggleFn()) return;
       e.preventDefault();
+      e.stopPropagation();
       if (!e.repeat) api.toggle();
       return;
     }
     if (!want) return;
-    if (e.code === 'Escape') { e.preventDefault(); setOpen(false); return; }
-    if (PAN[e.code]) { held.add(e.code); e.stopPropagation(); e.preventDefault(); return; }
-    if (e.code === 'Equal' || e.code === 'NumpadAdd') { view.tspan *= 0.8; zoomIdle = 0; clampView(); } else if (e.code === 'Minus' || e.code === 'NumpadSubtract') { view.tspan *= 1.25; zoomIdle = 0; clampView(); }
+    if (e.code === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+      return;
+    }
+    if (e.code === 'KeyC') {
+      e.preventDefault();
+      e.stopPropagation();
+      centerOnPlayer();
+      return;
+    }
+    if (PAN[e.code]) {
+      held.add(e.code);
+      e.stopPropagation();
+      e.preventDefault();
+      return;
+    }
+    if (e.code === 'Equal' || e.code === 'NumpadAdd') {
+      view.tspan *= 0.8;
+      zoomIdle = 0;
+      clampView();
+    } else if (e.code === 'Minus' || e.code === 'NumpadSubtract') {
+      view.tspan *= 1.25;
+      zoomIdle = 0;
+      clampView();
+    }
   }
-  function onKeyUp(e) { held.delete(e.code); }
+
+  function onKeyUp(e) {
+    held.delete(e.code);
+  }
+
   function onPointerDown(e) {
     if (!want) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
     e.stopPropagation();
-    drag = { x: e.clientX, y: e.clientY, moved: 0 };
+    drag = { x: e.clientX, y: e.clientY, pointerId: e.pointerId };
+    if (canvasEl && typeof canvasEl.setPointerCapture === 'function') {
+      try { canvasEl.setPointerCapture(e.pointerId); } catch {}
+    }
   }
+
   function onPointerMove(e) {
-    if (!want) return;
+    if (!want || !drag || !canvasEl) return;
+    if (e.pointerType === 'mouse' && (e.buttons & 1) === 0) {
+      drag = null;
+      return;
+    }
+    if (drag.pointerId !== undefined && e.pointerId !== drag.pointerId) return;
     e.stopPropagation();
-    if (!drag) return;
-    const dx = e.clientX - drag.x; const dy = e.clientY - drag.y;
-    drag.x = e.clientX; drag.y = e.clientY; drag.moved += Math.abs(dx) + Math.abs(dy);
-    const fh = ((frame.y1 - frame.y0) / Math.max(1, gfx.pageCanvas.height)) * Math.max(1, window.innerHeight);
-    const k = view.span / Math.max(1, fh);
-    view.tx -= dx * k; view.tz -= dy * k; clampView();
-    view.x = view.tx; view.z = view.tz; // the paper follows the hand exactly
+    const dx = e.clientX - drag.x;
+    const dy = e.clientY - drag.y;
+    drag.x = e.clientX;
+    drag.y = e.clientY;
+    const ch = Math.max(1, canvasEl.clientHeight || window.innerHeight);
+    const k = view.span / ch;
+    view.tx -= dx * k;
+    view.tz -= dy * k;
+    clampView();
+    view.x = view.tx;
+    view.z = view.tz;
   }
+
   function onPointerUp(e) {
-    if (!want && !drag) return;
-    if (want) e.stopPropagation();
-    const d = drag; drag = null;
-    if (want && d && d.moved < 6) setOpen(false); // a plain click puts the map away
+    if (drag && canvasEl && typeof canvasEl.releasePointerCapture === 'function' && drag.pointerId !== undefined) {
+      try {
+        if (canvasEl.hasPointerCapture && canvasEl.hasPointerCapture(drag.pointerId)) {
+          canvasEl.releasePointerCapture(drag.pointerId);
+        }
+      } catch {}
+    }
+    drag = null;
+    void e;
   }
+
   function onWheel(e) {
     if (!want) return;
     e.preventDefault();
-    view.tspan *= Math.exp(clamp(e.deltaY, -240, 240) * 0.0016); zoomIdle = 0; clampView();
+    view.tspan *= Math.exp(clamp(e.deltaY, -240, 240) * 0.0016);
+    zoomIdle = 0;
+    clampView();
   }
-  function onBlur() { held.clear(); drag = null; }
+
+  function onBlur() {
+    held.clear();
+    drag = null;
+  }
+
   if (!headless) {
     window.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('keyup', onKeyUp, true);
-    window.addEventListener('pointerdown', onPointerDown, true);
-    window.addEventListener('pointermove', onPointerMove, true);
-    window.addEventListener('pointerup', onPointerUp, true);
-    window.addEventListener('pointercancel', onPointerUp, true);
-    window.addEventListener('wheel', onWheel, { passive: false, capture: true });
     window.addEventListener('blur', onBlur);
   }
 
-  function refresh(force) {
-    if (!gfx) return;
-    if (pageDirty) { const fy = frame.y1; drawPage(); if (fy !== frame.y1) mapDirty = true; }
-    if (mapDirty || force) drawMap();
-  }
-
-  loadIcons();
   const api = {
-    /** True from the key press that opens the page until the one that closes it (walking input is ignored). */
     get open() { return want; },
-    /** 0 closed .. 1 fully open (eased). */
     get amount() { return ease(t); },
+    setCanOpen(fn) { canToggleFn = fn || null; },
     toggle() { setOpen(!want); return want; },
     show(v = true) { setOpen(v); },
-    /** Redraw the page and the map now (they otherwise redraw only when progress changes while open). */
-    redraw() { if (!gfx) return; pageDirty = true; mapDirty = true; refresh(true); },
+    redraw() { bufDirty = true; if (want) renderMapCanvas(); },
     update(dt) {
-      if (!gfx || (!want && t <= 0)) return; // closed: nothing to do
+      if (!want && t <= 0) return;
       const before = t;
       t = clamp(t + (want ? dt : -dt) / Math.max(0.05, A.duration), 0, 1);
       if (t !== before || (t > 0 && t < 1)) liftCamera(ease(t));
-      if (t <= 0) { basePose = null; return; }
-      night += (nightGoal() - night) * Math.min(1, dt * 3.5);
+      if (t <= 0) {
+        basePose = null;
+        return;
+      }
       if (!want) return;
-      // pan / zoom
       if (held.size) {
-        let px = 0; let pz = 0;
-        for (const k of held) { px += PAN[k][0]; pz += PAN[k][1]; }
-        view.tx += px * view.span * A.panSpeed * dt; view.tz += pz * view.span * A.panSpeed * dt; clampView();
+        let px = 0;
+        let pz = 0;
+        for (const k of held) {
+          px += PAN[k][0];
+          pz += PAN[k][1];
+        }
+        view.tx += px * view.span * A.panSpeed * dt;
+        view.tz += pz * view.span * A.panSpeed * dt;
+        clampView();
       }
       clampView();
       const k = 1 - Math.exp(-dt * 14);
-      view.x += (view.tx - view.x) * k; view.z += (view.tz - view.z) * k; view.span += (view.tspan - view.span) * k;
+      view.x += (view.tx - view.x) * k;
+      view.z += (view.tz - view.z) * k;
+      view.span += (view.tspan - view.span) * k;
       zoomIdle += dt;
-      refresh(false);
-      const stale = windowStale();
-      if (stale === 2 || (stale === 1 && zoomIdle > 0.18 && !drag && !held.size)) drawMap();
+
+      const stale = bufferStale();
+      if (stale === 2 || (stale === 1 && zoomIdle > 0.14 && !drag && !held.size)) {
+        redrawMapBuffer();
+      }
+      renderMapCanvas();
     },
-    /** Finish the transition at once (captures). */
     settle() {
-      if (!gfx) return;
       t = want ? 1 : 0;
-      night = nightGoal();
       clampView();
       liftCamera(t);
       if (!want) basePose = null;
-      view.x = view.tx; view.z = view.tz; view.span = view.tspan;
-      if (want) { refresh(false); if (windowStale()) drawMap(); }
+      view.x = view.tx;
+      view.z = view.tz;
+      view.span = view.tspan;
+      if (want) {
+        if (bufferStale()) redrawMapBuffer();
+        renderMapCanvas();
+      }
     },
-    /** Draw the page over the finished frame (called by main.js right after post.render). Free while closed. */
     render() {
-      if (!gfx || t <= 0) return;
-      syncUniforms(ease(t));
-      const prevTarget = renderer.getRenderTarget();
-      const prevAuto = renderer.autoClear;
-      renderer.setRenderTarget(null);
-      renderer.autoClear = false;
-      renderer.render(gfx.scene, gfx.cam);
-      renderer.autoClear = prevAuto;
-      renderer.setRenderTarget(prevTarget);
+      // Drawn via DOM 2D overlay canvas; zero WebGL render cost when closed or open.
     },
-    /** Debug / checks: the view, the frame and the helper canvases. */
     get view() { return view; },
-    get debug() { return gfx ? { thumbs: gfx.thumbs && gfx.thumbs.canvas, map: gfx.mapCanvas, page: gfx.pageCanvas, icons: !!iconTable, frame, win, lamps: lamps.size } : null; },
     dispose() {
       for (const off of offs) off();
       if (!headless) {
         window.removeEventListener('keydown', onKeyDown, true);
         window.removeEventListener('keyup', onKeyUp, true);
-        window.removeEventListener('pointerdown', onPointerDown, true);
+        window.removeEventListener('blur', onBlur);
         window.removeEventListener('pointermove', onPointerMove, true);
         window.removeEventListener('pointerup', onPointerUp, true);
         window.removeEventListener('pointercancel', onPointerUp, true);
-        window.removeEventListener('wheel', onWheel, { capture: true });
-        window.removeEventListener('blur', onBlur);
+        window.removeEventListener('mouseup', onPointerUp, true);
       }
       if (basePose && follow) follow.setPose(basePose);
-      if (gfx) { gfx.tPage.dispose(); gfx.tMap.dispose(); gfx.geo.dispose(); gfx.mat.dispose(); gfx = null; }
-      want = false; t = 0;
+      if (overlayEl) overlayEl.remove();
+      if (styleEl) styleEl.remove();
+      want = false;
+      t = 0;
     },
   };
-  void quality;
+
   return api;
 }

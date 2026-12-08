@@ -3,7 +3,8 @@
 import { CONFIG, QUALITY } from '../core/config.js';
 import { state } from '../core/state.js';
 
-const STORAGE_KEY = 'papertrails:settings:v1';
+const STORAGE_KEY = 'leafpath:settings:v1';
+const LEGACY_STORAGE_KEY = 'papertrails:settings:v1';
 
 export const BASE_QUALITY = Object.fromEntries(
   Object.entries(QUALITY).map(([k, v]) => [k, { ...v, shadowTaps: [...v.shadowTaps] }]),
@@ -64,19 +65,36 @@ export const DEFAULT_PREFS = {
   fogEnd: BASE_FADE.end,
   horizonMist: BASE_FADE.horizonMist,
   edgeCloud: BASE_FADE.edgeCloud,
-  chunkRadius: 3.5,
+  chunkRadius: 5.0,
+  treeRenderRadius: 5.0,
+  grassRenderRadius: 4.5,
+  forwardRenderBias: 1.5,
   fpExtraRadius: 2.0,
+  zoomAdaptiveRender: true,
+  cullBehind: false,
+  lodEnabled: true,
+  lodNearDist: 6.0,
+  lodFarDist: 9.5,
+  shadowCullRadius: 8.5,
+  grassFarThin: true,
   rimCloudsEnabled: true,
-  weatherMode: 'clear',
+  weatherMode: 'auto',
   weatherIntensity: 1.0,
   cursorVisible: true,
   showFpsHud: false,
   freecam: false,
+  language: 'en',
+  masterMuted: false,
+  masterVolume: 0.85,
+  musicEnabled: true,
+  musicVolume: 0.75,
+  sfxVolume: 0.85,
 };
 
 function loadPrefs() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    let raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) raw = localStorage.getItem(LEGACY_STORAGE_KEY);
     return raw ? { ...DEFAULT_PREFS, ...JSON.parse(raw) } : { ...DEFAULT_PREFS };
   } catch {
     return { ...DEFAULT_PREFS };
@@ -109,6 +127,10 @@ export function createSettingsStore({
   post,
   resize,
   follow,
+  audio,
+  music,
+  leafAudio,
+  i18n,
 }) {
   const prefs = loadPrefs();
   let fpsFrames = 0;
@@ -159,8 +181,18 @@ export function createSettingsStore({
     d.closeBandScale = prefs.dofCloseBandScale;
     d.highlightBoost = prefs.dofHighlightBoost;
 
-    state.chunkRadius = Math.max(2.0, Math.min(8.5, prefs.chunkRadius ?? 3.5));
+    state.chunkRadius = Math.max(2.0, Math.min(11.0, prefs.chunkRadius ?? 5.0));
+    state.treeRenderRadius = Math.max(2.0, Math.min(11.0, prefs.treeRenderRadius ?? state.chunkRadius));
+    state.grassRenderRadius = Math.max(2.0, Math.min(10.0, prefs.grassRenderRadius ?? 4.5));
+    state.forwardRenderBias = Math.max(0.0, Math.min(3.5, prefs.forwardRenderBias ?? 1.5));
     state.fpExtraRadius = Math.max(0.0, Math.min(4.0, prefs.fpExtraRadius ?? 2.0));
+    state.zoomAdaptiveRender = prefs.zoomAdaptiveRender !== false;
+    state.cullBehind = !!prefs.cullBehind;
+    state.lodEnabled = prefs.lodEnabled !== false;
+    state.lodNearDist = Math.max(3.0, Math.min(14.0, prefs.lodNearDist ?? 6.0));
+    state.lodFarDist = Math.max(state.lodNearDist + 1.5, Math.min(22.0, prefs.lodFarDist ?? 9.5));
+    state.shadowCullRadius = Math.max(4.0, Math.min(18.0, prefs.shadowCullRadius ?? 8.5));
+    state.grassFarThin = prefs.grassFarThin !== false;
 
     const fg = state.fog;
     fg.edgeCloud = prefs.edgeCloud ?? BASE_FADE.edgeCloud;
@@ -177,6 +209,24 @@ export function createSettingsStore({
     }
 
     post.enabled = prefs.postEnabled;
+  }
+
+  function applyAudio() {
+    if (audio) {
+      if (audio.setMuted) audio.setMuted(!!prefs.masterMuted);
+      if (audio.setMasterVolume) audio.setMasterVolume(prefs.masterVolume ?? 0.85);
+      if (audio.setVolume) audio.setVolume(prefs.sfxVolume ?? 0.85);
+    }
+    if (music) {
+      if (music.setEnabled) music.setEnabled(prefs.musicEnabled !== false);
+      if (music.setVolume) music.setVolume(prefs.musicVolume ?? 0.75);
+    }
+    if (leafAudio && leafAudio.setVolume) {
+      leafAudio.setVolume(prefs.sfxVolume ?? 0.85);
+    }
+    if (i18n && i18n.setLang) {
+      i18n.setLang(prefs.language || 'en');
+    }
   }
 
   function applyQualityPipeline() {
@@ -198,6 +248,7 @@ export function createSettingsStore({
     applyCursor();
     applyVisuals();
     applyQualityPipeline();
+    applyAudio();
     if (!prefs.freecam && follow) follow.resetCamera();
     fpsHud.classList.toggle('on', !!prefs.showFpsHud);
   }
@@ -305,6 +356,7 @@ export function createSettingsStore({
     applyCursor,
     applyVisuals,
     applyQualityPipeline,
+    applyAudio,
     applyAll,
     resetDof,
     applyDofPreset,

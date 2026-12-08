@@ -150,10 +150,197 @@
       color: var(--muted);
     }
     .toast { color: var(--warn); font-weight: 600; min-height: 16px; }
+    .lab-tabs {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .lab-tab {
+      flex: 1 1 240px;
+      padding: 12px 16px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--panel);
+      color: var(--muted);
+      font-size: 14px;
+      font-weight: 650;
+      text-align: center;
+    }
+    .lab-tab.active {
+      background: #1f362a;
+      border-color: var(--accent);
+      color: var(--text);
+      box-shadow: 0 0 0 1px rgba(116, 198, 157, 0.25);
+    }
+    .tab-panel { display: grid; gap: 16px; }
+    .tab-panel.hidden { display: none; }
+    .theme-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 10px;
+    }
+    .theme-btn {
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 5px;
+      text-align: left;
+    }
+    .theme-btn .t-title { font-size: 14px; font-weight: 700; color: var(--text); }
+    .theme-btn .t-meta { font-size: 11.5px; color: var(--accent); font-weight: 600; }
+    .theme-btn .t-desc { font-size: 12px; font-weight: 400; color: var(--muted); line-height: 1.4; }
+    .music-status {
+      font-size: 12px;
+      color: var(--accent);
+      background: rgba(116, 198, 157, 0.08);
+      border: 1px solid rgba(116, 198, 157, 0.22);
+      border-radius: 999px;
+      padding: 5px 12px;
+      font-variant-numeric: tabular-nums;
+    }
   </style>
 </head>
 <body>
   <div class="wrap">
+    <nav class="lab-tabs" aria-label="Chế độ kiểm thử âm thanh">
+      <button type="button" class="lab-tab active" id="tabMusic">🎵 Kiểm thử Nhạc nền (Menu chính &amp; Trong game)</button>
+      <button type="button" class="lab-tab" id="tabSfx">🍃 Kiểm thử SFX Tinh Linh Lá (Konoha v4)</button>
+    </nav>
+
+    <!-- TAB 1: MUSIC LAB -->
+    <div id="panelMusic" class="tab-panel">
+      <header>
+        <div>
+          <h1>Leafpath Music Lab — 6 Bản Nhạc &amp; Tự Động Đổi Bài</h1>
+          <p>Gồm <b>1 bản Menu chính</b> và <b>5 bản Trong game</b> tự động đổi bài mượt mà (Crossfade), phối hợp <b>Piano ấm, Harp/Kalimba, Celesta/Chuông vang, Sáo trúc/Sáo gỗ và Pad</b> qua không gian Echo &amp; Reverb.</p>
+        </div>
+        <div class="controls-top" style="flex-wrap:wrap;">
+          <span class="music-status" id="musicStatus">Đang dừng · Đồng Cỏ Nắng</span>
+          <button id="btnMusicToggle" class="primary">▶ Phát nhạc nền</button>
+          <button id="btnMusicNext">⏭ Bài tiếp theo</button>
+          <button id="btnMusicRestart">↺ Từ đầu</button>
+        </div>
+      </header>
+
+      <canvas id="musicScope" width="900" height="68" style="width:100%;height:68px;background:#0b100e;border:1px solid var(--border);border-radius:10px;display:block;"></canvas>
+
+      <section class="card">
+        <h2>1. Chọn chủ đề &amp; Chế độ Tự động đổi bài (Crossfade)</h2>
+        <div class="btn-row" style="gap:8px;">
+          <button type="button" id="btnAutoCycle" class="active">🔁 Tự động đổi bài (5 bản Trong game): BẬT</button>
+          <button type="button" id="btnShuffle">🔀 Phát ngẫu nhiên: TẮT</button>
+          <button type="button" id="btnCycles">⏱️ Đổi sau: 1 vòng</button>
+        </div>
+        <div class="theme-grid" id="musicThemeGroup">
+          <button type="button" class="theme-btn" data-theme="menu">
+            <span class="t-title">🌅 Menu chính — Sunlit Mist</span>
+            <span class="t-meta">D Major Lydian · 72 BPM · 4/4 · 16 ô nhịp</span>
+            <span class="t-desc">Thơ mộng, vang vọng, ấm áp đón chào (lặp riêng ở Menu chính).</span>
+          </button>
+          <button type="button" class="theme-btn active" data-theme="game">
+            <span class="t-title">🌿 Trong game 1 — Leafpath Meadow</span>
+            <span class="t-meta">F Major · 84 BPM · 4/4 · 24 ô nhịp</span>
+            <span class="t-desc">Chill, vui tươi, nhẹ nhàng, thoải mái khi dạo bước khám phá.</span>
+          </button>
+          <button type="button" class="theme-btn" data-theme="breeze">
+            <span class="t-title">💧 Trong game 2 — Morning Brook</span>
+            <span class="t-meta">C Major add9 · 90 BPM · 4/4 · 16 ô nhịp</span>
+            <span class="t-desc">Rộn ràng trong trẻo với Harp gảy lấp lánh &amp; câu Sáo trúc đối đáp.</span>
+          </button>
+          <button type="button" class="theme-btn" data-theme="blossom">
+            <span class="t-title">🌸 Trong game 3 — Petal Drift (Waltz)</span>
+            <span class="t-meta">Eb Major · 76 BPM · Nhịp 3/4 · 16 ô nhịp</span>
+            <span class="t-desc">Điệu Waltz 3/4 đung đưa nhẹ như cánh hoa bay, Sáo &amp; Piano hòa quyện.</span>
+          </button>
+          <button type="button" class="theme-btn" data-theme="lantern">
+            <span class="t-title">🌇 Trong game 4 — Golden Hour</span>
+            <span class="t-meta">A Major / F#m9 · 78 BPM · 4/4 · 16 ô nhịp</span>
+            <span class="t-desc">Hoàng hôn êm dịu, song tấu Sáo gỗ &amp; Piano đầy hoài niệm, ấm áp.</span>
+          </button>
+          <button type="button" class="theme-btn" data-theme="dream">
+            <span class="t-title">✨ Trong game 5 — Starlit Echo</span>
+            <span class="t-meta">G Major / Em9 · 68 BPM · 4/4 · 16 ô nhịp</span>
+            <span class="t-desc">Không gian rộng, chuông Celesta ngân vang và Piano thưa sâu lắng.</span>
+          </button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>2. Phối khí nhạc cụ &amp; Không gian vang vọng (Chỉnh trực tiếp)</h2>
+        <div class="grid-2">
+          <div style="display:flex;flex-direction:column;gap:12px;">
+            <div class="slider-row">
+              <label for="msMaster">Âm lượng nhạc nền</label>
+              <input id="msMaster" type="range" min="0" max="1.4" step="0.02" value="0.95" />
+              <output id="moMaster">0.95</output>
+            </div>
+            <div class="slider-row">
+              <label for="msPiano">🎹 Piano ấm</label>
+              <input id="msPiano" type="range" min="0" max="1.5" step="0.02" value="1.00" />
+              <output id="moPiano">1.00</output>
+            </div>
+            <div class="slider-row">
+              <label for="msHarp">🪕 Harp / Kalimba gảy</label>
+              <input id="msHarp" type="range" min="0" max="1.5" step="0.02" value="1.00" />
+              <output id="moHarp">1.00</output>
+            </div>
+            <div class="slider-row">
+              <label for="msFlute">🪈 Sáo trúc / Sáo gỗ</label>
+              <input id="msFlute" type="range" min="0" max="1.5" step="0.02" value="1.00" />
+              <output id="moFlute">1.00</output>
+            </div>
+            <div class="slider-row">
+              <label for="msBell">🔔 Celesta / Chuông vang</label>
+              <input id="msBell" type="range" min="0" max="1.5" step="0.02" value="1.00" />
+              <output id="moBell">1.00</output>
+            </div>
+            <div class="slider-row">
+              <label for="msPad">🌫️ Pad hơi thở nền</label>
+              <input id="msPad" type="range" min="0" max="1.5" step="0.02" value="0.85" />
+              <output id="moPad">0.85</output>
+            </div>
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:12px;">
+            <div class="slider-row">
+              <label for="msReverb">🏛️ Độ vang (Reverb)</label>
+              <input id="msReverb" type="range" min="0" max="1.1" step="0.02" value="0.62" />
+              <output id="moReverb">0.62</output>
+            </div>
+            <div class="slider-row">
+              <label for="msEcho">🌊 Độ vọng (Stereo Echo)</label>
+              <input id="msEcho" type="range" min="0" max="0.9" step="0.02" value="0.32" />
+              <output id="moEcho">0.32</output>
+            </div>
+            <div class="slider-row">
+              <label for="msTempo">⏱️ Nhịp độ (Tempo)</label>
+              <input id="msTempo" type="range" min="0.75" max="1.25" step="0.01" value="1.00" />
+              <output id="moTempo">1.00x</output>
+            </div>
+            <div class="slider-row">
+              <label for="msBright">☀️ Độ sáng âm sắc</label>
+              <input id="msBright" type="range" min="0.55" max="1.45" step="0.02" value="1.00" />
+              <output id="moBright">1.00</output>
+            </div>
+            <div class="note">
+              <b>Mẹo nghe thử:</b> Bản <i>Menu chính</i> lặp riêng; 5 bản <i>Trong game</i> sẽ tự động chuyển mượt qua nhau sau mỗi 1 vòng (hoặc bấm <b>⏭ Bài tiếp theo</b> để chuyển ngay). Chỉnh thanh <b>Sáo trúc / Sáo gỗ</b> để nghe rõ tiếng sáo hơi gió đối đáp cùng Piano.
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div class="footer-bar">
+        <div class="btn-row" style="max-width:380px;">
+          <button id="btnMusicCopy">📋 Copy thông số Nhạc nền JSON</button>
+          <button id="btnMusicReset">↺ Mặc định</button>
+        </div>
+        <div class="toast" id="musicToast"></div>
+      </div>
+    </div>
+
+    <!-- TAB 2: EXISTING KONOHA SFX LAB -->
+    <div id="panelSfx" class="tab-panel hidden">
     <header>
       <div>
         <h1>Konoha Audio Lab v4 — Ma Sát Tấm Lá Mềm & Sample Thật</h1>
@@ -317,10 +504,209 @@
       </div>
       <div class="toast" id="toast"></div>
     </div>
+    </div>
   </div>
 
   <script type="module">
     import { createAudioLab } from './synth.js';
+    import { createMusicLab } from './music-lab.js';
+
+    // ---- Tab Switching (Music Lab <-> Konoha SFX Lab) ----
+    const tabMusic = document.getElementById('tabMusic');
+    const tabSfx = document.getElementById('tabSfx');
+    const panelMusic = document.getElementById('panelMusic');
+    const panelSfx = document.getElementById('panelSfx');
+    function selectTab(which) {
+      const isMusic = which === 'music';
+      tabMusic.classList.toggle('active', isMusic);
+      tabSfx.classList.toggle('active', !isMusic);
+      panelMusic.classList.toggle('hidden', !isMusic);
+      panelSfx.classList.toggle('hidden', isMusic);
+    }
+    tabMusic.addEventListener('click', () => selectTab('music'));
+    tabSfx.addEventListener('click', () => selectTab('sfx'));
+
+    // ---- Music Lab Controller ----
+    const musicLab = createMusicLab();
+    const btnMusicToggle = document.getElementById('btnMusicToggle');
+    const btnMusicNext = document.getElementById('btnMusicNext');
+    const btnMusicRestart = document.getElementById('btnMusicRestart');
+    const btnAutoCycle = document.getElementById('btnAutoCycle');
+    const btnShuffle = document.getElementById('btnShuffle');
+    const btnCycles = document.getElementById('btnCycles');
+    const musicStatus = document.getElementById('musicStatus');
+    const musicToast = document.getElementById('musicToast');
+    const musicThemeGroup = document.getElementById('musicThemeGroup');
+
+    function showMusicToast(msg) {
+      musicToast.textContent = msg;
+      clearTimeout(showMusicToast._t);
+      showMusicToast._t = setTimeout(() => { musicToast.textContent = ''; }, 2600);
+    }
+
+    function syncThemeButtons() {
+      for (const b of musicThemeGroup.querySelectorAll('button[data-theme]')) {
+        b.classList.toggle('active', b.getAttribute('data-theme') === musicLab.params.theme);
+      }
+    }
+
+    function syncPlaylistButtons() {
+      btnAutoCycle.classList.toggle('active', !!musicLab.params.autoCycle);
+      btnAutoCycle.textContent = `🔁 Tự động đổi bài (5 bản Trong game): ${musicLab.params.autoCycle ? 'BẬT' : 'TẮT'}`;
+      btnShuffle.classList.toggle('active', !!musicLab.params.shuffle);
+      btnShuffle.textContent = `🔀 Phát ngẫu nhiên: ${musicLab.params.shuffle ? 'BẬT' : 'TẮT'}`;
+      btnCycles.textContent = `⏱️ Đổi sau: ${musicLab.params.cyclesPerTrack} vòng`;
+    }
+
+    function syncMusicUI() {
+      const st = musicLab.getStatus();
+      btnMusicToggle.textContent = st.running ? '⏸ Dừng nhạc nền' : '▶ Phát nhạc nền';
+      btnMusicToggle.classList.toggle('playing', st.running);
+      const cycleText = st.isPlaylistTrack && musicLab.params.autoCycle
+        ? ` · Vòng ${st.cycle}/${st.cyclesPerTrack}`
+        : '';
+      musicStatus.textContent = st.running
+        ? `Đang phát · ${st.themeName} · Ô ${st.bar}/${st.totalBars}${cycleText} · ${st.bpm} BPM`
+        : `Đang dừng · ${st.themeName}`;
+      syncThemeButtons();
+      syncPlaylistButtons();
+    }
+
+    musicLab.onThemeChange((id) => {
+      syncMusicUI();
+      const th = musicLab.THEMES[id];
+      if (th && musicLab.isRunning()) showMusicToast(`🎵 Đã chuyển sang: ${th.name}`);
+    });
+
+    btnMusicToggle.addEventListener('click', () => {
+      if (musicLab.isRunning()) musicLab.stop();
+      else musicLab.start();
+      syncMusicUI();
+    });
+
+    btnMusicNext.addEventListener('click', () => {
+      musicLab.nextTrack();
+      if (!musicLab.isRunning()) musicLab.start();
+      syncMusicUI();
+    });
+
+    btnMusicRestart.addEventListener('click', () => {
+      musicLab.restartTheme();
+      if (!musicLab.isRunning()) musicLab.start();
+      syncMusicUI();
+    });
+
+    btnAutoCycle.addEventListener('click', () => {
+      musicLab.params.autoCycle = !musicLab.params.autoCycle;
+      syncMusicUI();
+    });
+
+    btnShuffle.addEventListener('click', () => {
+      musicLab.params.shuffle = !musicLab.params.shuffle;
+      syncMusicUI();
+    });
+
+    btnCycles.addEventListener('click', () => {
+      musicLab.params.cyclesPerTrack = musicLab.params.cyclesPerTrack === 1 ? 2 : 1;
+      syncMusicUI();
+    });
+
+    musicThemeGroup.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-theme]');
+      if (!btn) return;
+      const id = btn.getAttribute('data-theme');
+      musicLab.setTheme(id);
+      if (!musicLab.isRunning()) musicLab.start();
+      syncMusicUI();
+    });
+
+    const musicSliderMap = [
+      ['msMaster', 'moMaster', 'masterVol', ''],
+      ['msPiano', 'moPiano', 'pianoVol', ''],
+      ['msHarp', 'moHarp', 'harpVol', ''],
+      ['msFlute', 'moFlute', 'fluteVol', ''],
+      ['msBell', 'moBell', 'bellVol', ''],
+      ['msPad', 'moPad', 'padVol', ''],
+      ['msReverb', 'moReverb', 'reverb', ''],
+      ['msEcho', 'moEcho', 'echo', ''],
+      ['msTempo', 'moTempo', 'tempoScale', 'x'],
+      ['msBright', 'moBright', 'brightness', ''],
+    ];
+    for (const [slId, outId, key, suffix] of musicSliderMap) {
+      const sl = document.getElementById(slId);
+      const out = document.getElementById(outId);
+      sl.addEventListener('input', () => {
+        const v = Number(sl.value);
+        musicLab.params[key] = v;
+        musicLab.applyParams();
+        out.textContent = `${v.toFixed(2)}${suffix}`;
+        syncMusicUI();
+      });
+    }
+
+    document.getElementById('btnMusicCopy').addEventListener('click', async () => {
+      const txt = JSON.stringify(musicLab.params, null, 2);
+      try {
+        await navigator.clipboard.writeText(txt);
+        showMusicToast('Đã copy JSON thông số nhạc nền! Dán vào chat để chốt.');
+      } catch {
+        console.log(txt);
+        showMusicToast('Đã in thông số nhạc nền ra Console (F12).');
+      }
+    });
+
+    document.getElementById('btnMusicReset').addEventListener('click', () => {
+      musicLab.resetParams();
+      for (const [slId, outId, key, suffix] of musicSliderMap) {
+        const sl = document.getElementById(slId);
+        const out = document.getElementById(outId);
+        const v = musicLab.params[key];
+        sl.value = v;
+        out.textContent = `${v.toFixed(2)}${suffix}`;
+      }
+      syncMusicUI();
+      showMusicToast('Đã đặt lại thông số nhạc nền mặc định.');
+    });
+
+    setInterval(() => {
+      if (musicLab.isRunning()) syncMusicUI();
+    }, 250);
+
+    const mCanvas = document.getElementById('musicScope');
+    const mC2d = mCanvas.getContext('2d');
+    const mWave = new Uint8Array(1024);
+    function drawMusicScope() {
+      requestAnimationFrame(drawMusicScope);
+      const w = mCanvas.width;
+      const h = mCanvas.height;
+      mC2d.fillStyle = '#0b100e';
+      mC2d.fillRect(0, 0, w, h);
+      mC2d.strokeStyle = 'rgba(116,198,157,0.16)';
+      mC2d.beginPath();
+      mC2d.moveTo(0, h / 2);
+      mC2d.lineTo(w, h / 2);
+      mC2d.stroke();
+
+      const an = musicLab.getAnalyser();
+      if (!an || !musicLab.isRunning()) return;
+      an.getByteTimeDomainData(mWave);
+      mC2d.strokeStyle = musicLab.params.theme === 'menu'
+        ? '#e9c46a'
+        : musicLab.params.theme === 'dream'
+          ? '#a8dadc'
+          : '#74c69d';
+      mC2d.lineWidth = 1.9;
+      mC2d.beginPath();
+      const step = w / mWave.length;
+      for (let i = 0; i < mWave.length; i++) {
+        const y = ((mWave[i] - 128) / 128) * (h * 0.44) + h * 0.5;
+        if (i === 0) mC2d.moveTo(0, y);
+        else mC2d.lineTo(i * step, y);
+      }
+      mC2d.stroke();
+    }
+    drawMusicScope();
+    syncMusicUI();
 
     const lab = createAudioLab();
     const btnToggle = document.getElementById('btnToggle');

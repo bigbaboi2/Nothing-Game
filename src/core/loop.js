@@ -1,4 +1,4 @@
-// Animation loop with a capped variable timestep.
+// Animation loop with a capped variable timestep and explicit GPU-idle pause support.
 
 export function createLoop({ update, render, maxDt = 1 / 20 }) {
   let raf = 0;
@@ -8,6 +8,7 @@ export function createLoop({ update, render, maxDt = 1 / 20 }) {
   let frame = 0;
 
   function tick(now) {
+    if (!running) return;
     raf = requestAnimationFrame(tick);
     const raw = last ? now - last : 1000 / 60;
     last = now;
@@ -25,7 +26,16 @@ export function createLoop({ update, render, maxDt = 1 / 20 }) {
       last = 0;
       raf = requestAnimationFrame(tick);
     },
-    stop() { running = false; cancelAnimationFrame(raf); },
+    stop() {
+      running = false;
+      if (raf) cancelAnimationFrame(raf);
+      raf = 0;
+    },
+    renderOnce() {
+      update(0);
+      render(0);
+    },
+    get running() { return running; },
     get time() { return time; },
     get frame() { return frame; },
   };

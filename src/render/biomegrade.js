@@ -29,7 +29,7 @@ export const NIGHT_BASE = {
   post: {
     exposure: 0.92, bloom: 0.3, spill: 7.5, bloomThreshold: 1.25, tint: [0.82, 0.97, 1.2], shadowTint: '#091638', shadowLift: 0.042,
     saturation: 0.74, contrast: 1.1, vignette: 0.34, aoTint: '#081030', greenDesat: 0.45, split: 0.02,
-    edgeRim: 0.6, edgeRimColor: '#fbf6ea', aoRadius: 0.22, grain: 0.02, ao: 1.0,
+    aoRadius: 0.22, grain: 0.02, ao: 1.0,
   },
   dof: { ramp: 0.42, maxBlurPx: 16, nearGain: 1.2 },
   assets: { glowIntensity: 9 },

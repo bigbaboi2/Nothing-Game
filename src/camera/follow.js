@@ -17,6 +17,8 @@ import { state } from '../core/state.js';
 
 const DEG = Math.PI / 180;
 const TWO_PI = Math.PI * 2;
+const MIN_PITCH_DEG = -38;
+const MAX_PITCH_DEG = 82;
 
 export function createFollowCamera({ aspect = 16 / 9 } = {}) {
   const C = CONFIG.camera;
@@ -28,13 +30,14 @@ export function createFollowCamera({ aspect = 16 / 9 } = {}) {
   const userCur = { yaw: 0, pitch: 0, zoom: 0 };
   function syncPose() {
     pose.yawDeg = basePose.yawDeg + userCur.yaw;
-    pose.pitchDeg = Math.min(82, Math.max(12, basePose.pitchDeg + userCur.pitch));
+    pose.pitchDeg = Math.min(MAX_PITCH_DEG, Math.max(MIN_PITCH_DEG, basePose.pitchDeg + userCur.pitch));
     pose.distance = Math.min(28, Math.max(3.5, basePose.distance + userCur.zoom));
   }
   const target = new THREE.Vector3(); // smoothed look-at point
   const targetVel = new THREE.Vector3(); // spring velocity of the look-at point
   const focusPoint = new THREE.Vector3(); // what must be sharp (the traveller chest)
   const _want = new THREE.Vector3();
+  const _look = new THREE.Vector3();
   const prevGoal = new THREE.Vector3(); // goal of the previous update
   const _right = new THREE.Vector3();
   const _up = new THREE.Vector3();
@@ -249,11 +252,24 @@ export function createFollowCamera({ aspect = 16 / 9 } = {}) {
       _up.set(-Math.sin(yaw) * Math.sin(pitch), Math.cos(pitch), -Math.cos(yaw) * Math.sin(pitch));
       camera.position.addScaledVector(_right, a).addScaledVector(_up, b);
     }
-    // never let the lens sink into the page or the near plane cut the paper under it
-    const minY = target.y + camera.near + 0.35;
-    if (camera.position.y < minY) camera.position.y = minY;
+    // keep lens safely above ground; when pitching upward (pitch <= 0), pivot lookY smoothly up
+    const minY = target.y + Math.max(0.22, camera.near + 0.14);
+    let lookY = target.y;
+    if (camera.position.y < minY) {
+      const deficit = minY - camera.position.y;
+      camera.position.y = minY;
+      lookY += deficit;
+    }
+    _look.set(target.x, lookY, target.z);
+    const fx = _look.x - camera.position.x;
+    const fz = _look.z - camera.position.z;
+    const fl = Math.hypot(fx, fz);
+    if (fl > 1e-4) {
+      state.camForwardX = fx / fl;
+      state.camForwardZ = fz / fl;
+    }
     state.camPitch = pose.pitchDeg + aPitch; // world.js make-room: how steeply the sight line climbs
-    camera.lookAt(target);
+    camera.lookAt(_look);
     if (camera.fov !== pose.fov) { camera.fov = pose.fov; camera.updateProjectionMatrix(); }
     camera.updateMatrixWorld();
   }
@@ -282,6 +298,9 @@ export function createFollowCamera({ aspect = 16 / 9 } = {}) {
     focusPoint.copy(camera.position).addScaledVector(_fpFwd, 5.5);
     camera.up.set(0, 1, 0);
     camera.lookAt(target);
+    state.camForwardX = Math.sin(yr);
+    state.camForwardZ = Math.cos(yr);
+    state.viewReach = basePose.reach || 0.8;
     const wantFov = pose.fov || 62;
     if (camera.fov !== wantFov) { camera.fov = wantFov; camera.updateProjectionMatrix(); }
     camera.updateMatrixWorld();
@@ -316,7 +335,10 @@ export function createFollowCamera({ aspect = 16 / 9 } = {}) {
         userCur.pitch += (userGoal.pitch - userCur.pitch) * ua;
         userCur.zoom += (userGoal.zoom - userCur.zoom) * ua;
         syncPose();
-        if (userCur.zoom > 0.5) state.viewReach = Math.max(basePose.reach || 0, Math.min(2.2, (pose.distance - 10) * 0.14));
+        const zoomReach = Math.max(0, (pose.distance - 10) * 0.16);
+        const effPitch = Math.max(0, pose.pitchDeg + aPitch);
+        const lowPitchReach = Math.max(0, (36 - effPitch) * 0.08);
+        state.viewReach = Math.max(basePose.reach || 0, Math.min(4.0, zoomReach + lowPitchReach));
         clock += dt;
         const zone = zoneOn();
         if (!zone) zoneLive = false;
@@ -390,7 +412,7 @@ export function createFollowCamera({ aspect = 16 / 9 } = {}) {
     },
     addOrbit(dYaw, dPitch) {
       userGoal.yaw += dYaw;
-      userGoal.pitch = Math.min(82 - basePose.pitchDeg, Math.max(12 - basePose.pitchDeg, userGoal.pitch + dPitch));
+      userGoal.pitch = Math.min(MAX_PITCH_DEG - basePose.pitchDeg, Math.max(MIN_PITCH_DEG - basePose.pitchDeg, userGoal.pitch + dPitch));
     },
     addZoom(dDist) {
       userGoal.zoom = Math.min(28 - basePose.distance, Math.max(3.5 - basePose.distance, userGoal.zoom + dDist));

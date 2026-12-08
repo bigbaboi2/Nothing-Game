@@ -14,7 +14,7 @@ import * as THREE from 'three';
 import { CONFIG } from '../core/config.js';
 import { bus } from '../core/events.js';
 import { state } from '../core/state.js';
-import { mulberry32 } from '../core/rng.js';
+import { createSproutMarker } from './sproutMarker.js';
 // integration: V8's Math.hypot allocates (rest-argument array) on every call; this 2-argument form is allocation-free.
 const hypot2 = (a, b) => Math.sqrt(a * a + b * b);
 
@@ -27,49 +27,7 @@ const KEYS = {
 // steering offsets (radians) tried in order when the straight line to the target is blocked
 const STEER = [0.6, 1.2, 1.75];
 
-/** A hand-inked dashed ring with a small cross: one flat mesh lying on the page. */
-function buildMarkerGeometry(radius) {
-  const rng = mulberry32(0x1a7e5);
-  const pos = [];
-  const quad = (ax, az, bx, bz, w0, w1) => {
-    // a stroke from a to b with slightly different widths at each end
-    const dx = bx - ax;
-    const dz = bz - az;
-    const l = hypot2(dx, dz) || 1;
-    const nx = -dz / l;
-    const nz = dx / l;
-    pos.push(
-      ax + nx * w0, 0, az + nz * w0, bx + nx * w1, 0, bz + nz * w1, bx - nx * w1, 0, bz - nz * w1,
-      ax + nx * w0, 0, az + nz * w0, bx - nx * w1, 0, bz - nz * w1, ax - nx * w0, 0, az - nz * w0,
-    );
-  };
-  const dashes = 9;
-  const stroke = radius * 0.085;
-  for (let i = 0; i < dashes; i++) {
-    const a0 = (i / dashes) * Math.PI * 2 + (rng() - 0.5) * 0.12;
-    const span = (Math.PI * 2 / dashes) * (0.5 + rng() * 0.16);
-    const r0 = radius * (0.96 + rng() * 0.08);
-    const segs = 3;
-    for (let s = 0; s < segs; s++) {
-      const u0 = a0 + (span * s) / segs;
-      const u1 = a0 + (span * (s + 1)) / segs;
-      const ra = r0 * (1 + (rng() - 0.5) * 0.03);
-      const rb = r0 * (1 + (rng() - 0.5) * 0.03);
-      quad(Math.cos(u0) * ra, Math.sin(u0) * ra, Math.cos(u1) * rb, Math.sin(u1) * rb, stroke * (0.75 + rng() * 0.5), stroke * (0.75 + rng() * 0.5));
-    }
-  }
-  const c = radius * 0.2;
-  quad(-c, -c * 0.9, c, c * 1.05, stroke * 0.9, stroke * 0.7);
-  quad(-c * 0.95, c, c * 1.05, -c * 0.9, stroke * 0.8, stroke * 0.95);
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  const n = new Float32Array(pos.length);
-  for (let i = 1; i < n.length; i += 3) n[i] = 1;
-  g.setAttribute('normal', new THREE.BufferAttribute(n, 3));
-  return g;
-}
-
-export function createControls({ domElement, camera, traveller }) {
+export function createControls({ domElement, camera, traveller, world }) {
   const C = CONFIG.player;
   const down = new Set();
   const out = { x: 0, z: 0 };
@@ -205,6 +163,7 @@ export function createControls({ domElement, camera, traveller }) {
   let target = null;
   let activePointer = null; // pointerId of the finger / button that is steering
   let first = false;
+  let enabled = true;
   // progress tracking for the click target
   let stuckT = 0;
   let noProgressT = 0;
@@ -213,43 +172,22 @@ export function createControls({ domElement, camera, traveller }) {
   let sideHold = 0;
   let lastEmitX = 0;
   let lastEmitZ = 0;
-  let lastPollTime = -1; // state.time of the last getInput (the marker hides when nobody polls us)
 
-  // ---- target mark (in-world ink on the page) ---------------------------------------------------
-  const pal = CONFIG.palette || {};
-  const markMat = new THREE.MeshBasicMaterial({
-    color: pal.ink || pal.brown || '#5A3A28', transparent: true, opacity: 0, depthWrite: false,
-    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, side: THREE.DoubleSide,
-  });
-  const mark = new THREE.Mesh(buildMarkerGeometry(C.markerSize), markMat);
-  mark.name = 'target-mark';
-  mark.visible = false;
-  mark.renderOrder = 5;
-  mark.matrixAutoUpdate = true;
-  let markShown = -1; // state.time when it was stamped
-  let markHidden = -1; // state.time when it started to fade (-1 = still wanted)
-  mark.onBeforeRender = () => {
-    const t = state.time;
-    let o = Math.min(1, Math.max(0, (t - markShown) / 0.1));
-    if (markHidden >= 0) o *= Math.max(0, 1 - (t - markHidden) / Math.max(0.01, C.markerFade));
-    if (lastPollTime >= 0 && t - lastPollTime > 0.5) o = 0; // controls are not being used (autopilot)
-    markMat.opacity = o * C.markerOpacity;
-    if (o <= 0 && (markHidden >= 0 || t - lastPollTime > 0.5) && t > markShown + 0.1) mark.visible = false;
-  };
+  // ---- target sprout (3D biome-contrasting sprout marker) ---------------------------------------
   const sceneRoot = traveller.group && traveller.group.parent;
-  if (sceneRoot) sceneRoot.add(mark);
+  const sproutMarker = sceneRoot
+    ? createSproutMarker({
+        scene: sceneRoot,
+        getGroundY: (x, z) => (typeof traveller.groundAt === 'function' ? traveller.groundAt(x, z) : 0),
+        getBiomeAt: (x, z) => (world && typeof world.biomeAt === 'function' ? world.biomeAt(x, z) : 'heartland'),
+      })
+    : null;
 
-  function stampMark(x, z) {
-    const y = typeof traveller.groundAt === 'function' ? traveller.groundAt(x, z) : 0;
-    mark.position.set(x, y + 0.012, z);
-    mark.rotation.y = ((x * 12.9898 + z * 78.233) % 1) * Math.PI; // each stamp sits at its own angle
-    if (!mark.visible || markHidden >= 0) markShown = state.time;
-    markHidden = -1;
-    markMat.opacity = 0;
-    mark.visible = true;
+  function stampMark(x, z, isDrag) {
+    if (sproutMarker) sproutMarker.stamp(x, z, isDrag);
   }
   function fadeMark() {
-    if (mark.visible && markHidden < 0) markHidden = state.time;
+    if (sproutMarker) sproutMarker.fade();
   }
 
   function firstInput() {
@@ -285,7 +223,7 @@ export function createControls({ domElement, camera, traveller }) {
     bestDist = Infinity;
     if (!isDrag) { side = 0; sideHold = 0; }
     if (!isDrag || (routeFor && hypot2(x - routeFor.x, z - routeFor.z) > 0.3)) { route.length = 0; routeFor = null; routeFail = 0; }
-    stampMark(x, z);
+    stampMark(x, z, isDrag);
     if (!isDrag || hypot2(x - lastEmitX, z - lastEmitZ) > 0.25) {
       lastEmitX = x; lastEmitZ = z;
       bus.emit('input:target', { x, z });
@@ -311,7 +249,7 @@ export function createControls({ domElement, camera, traveller }) {
   const applySpeed = () => { state.speedMul = running ? (CONFIG.player.runMul ?? 1.8) : strolling ? (CONFIG.player.slowMul ?? 0.6) : 1; };
   const isTypingTarget = (t) => t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA');
   const onModDown = (e) => {
-    if (isTypingTarget(e.target)) return;
+    if (!enabled || isTypingTarget(e.target)) return;
     if (e.key === 'Shift') { running = true; applySpeed(); }
     if (e.key === 'Control') { if (!e.repeat) ctrlAlone = true; } else ctrlAlone = false;
     if (!e.metaKey && !e.ctrlKey && !e.altKey) {
@@ -336,7 +274,7 @@ export function createControls({ domElement, camera, traveller }) {
   window.addEventListener('keydown', onModDown);
   window.addEventListener('keyup', onModUp);
   const onKeyDown = (e) => {
-    if (!KEYS[e.code] || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (!enabled || !KEYS[e.code] || e.metaKey || e.ctrlKey || e.altKey) return;
     e.preventDefault();
     firstInput();
     down.add(e.code);
@@ -346,7 +284,7 @@ export function createControls({ domElement, camera, traveller }) {
   const onBlur = () => { down.clear(); activePointer = null; running = false; ctrlAlone = false; jumpHeld = false; applySpeed(); };
   const onVisibility = () => { if (document.hidden) onBlur(); };
   const onPointerDown = (e) => {
-    if (state.firstPerson) return;
+    if (!enabled || state.firstPerson) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (activePointer !== null && e.pointerId !== activePointer) return; // second finger: ignore
     firstInput();
@@ -355,7 +293,7 @@ export function createControls({ domElement, camera, traveller }) {
     pick(e, false);
   };
   const onPointerMove = (e) => {
-    if (state.firstPerson) return;
+    if (!enabled || state.firstPerson) return;
     if (activePointer !== null && e.pointerId === activePointer) pick(e, true);
   };
   const onPointerUp = (e) => {
@@ -409,11 +347,21 @@ export function createControls({ domElement, camera, traveller }) {
       return actionsSnapshot;
     },
     clearTarget() { if (target) dropTarget(); },
-    /** The inked target mark (THREE.Mesh on the page). */
-    mark,
+    setEnabled(v) {
+      enabled = !!v;
+      if (!enabled) {
+        onBlur();
+        if (target) dropTarget();
+        if (sproutMarker) sproutMarker.hide();
+      }
+    },
+    get enabled() { return enabled; },
+    /** The 3D biome sprout target marker. */
+    sproutMarker,
     /** @returns {{x:number,z:number}} desired WORLD-space move direction (length 0..1). W = -Z (north). */
     getInput(dt) {
-      lastPollTime = state.time;
+      if (sproutMarker) sproutMarker.update(dt);
+      if (!enabled) { out.x = 0; out.z = 0; return out; }
       let x = 0;
       let z = 0;
       for (const code of down) { x += KEYS[code][0]; z += KEYS[code][1]; }
@@ -507,9 +455,7 @@ export function createControls({ domElement, camera, traveller }) {
       domElement.removeEventListener('contextmenu', prevent);
       domElement.removeEventListener('selectstart', prevent);
       domElement.removeEventListener('dragstart', prevent);
-      if (mark.parent) mark.parent.remove(mark);
-      mark.geometry.dispose();
-      markMat.dispose();
+      if (sproutMarker) sproutMarker.dispose();
     },
   };
 }

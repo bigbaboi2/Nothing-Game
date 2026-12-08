@@ -6,6 +6,276 @@ const MIN_LEAVES = 16;
 const WAKE_COUNT = 10;
 const WISP_COUNT = 4;
 const WISP_SEGS = 22;
+const BOOST_STREAK_COUNT = 6;
+const BOOST_STREAK_SEGS = 14;
+const BOOST_RING_COUNT = 3;
+const MAX_ART_SUB = 240;
+
+// Shared builders for 2D Idle Leaf Art Registry (local coords in [-1, 1], order 0..1)
+// part: 0=outline, 1=oval eye, 2=nose/blush, 3=smile mouth, 4=fine curve/heart/O/cat/tongue/ear/whisker/arrow
+function makeArtOuterCircle(rnd) {
+  const pts = [];
+  const circleCount = 84;
+  for (let i = 0; i < circleCount; i++) {
+    const t = i / circleCount;
+    const ang = -Math.PI * 0.5 - t * Math.PI * 2 + (rnd() - 0.5) * 0.018;
+    const r = 0.92 + (rnd() - 0.5) * 0.018;
+    pts.push({
+      x: Math.cos(ang) * r,
+      y: Math.sin(ang) * r,
+      order: (i / Math.max(1, circleCount - 1)) * 0.56,
+      part: 0,
+    });
+  }
+  return pts;
+}
+
+function makeArtOvalEye(cx, cy, count, orderStart, orderSpan, rx = 0.085, ry = 0.12) {
+  const pts = [];
+  for (let i = 0; i < count; i++) {
+    const a = ((i - 1) / Math.max(1, count - 1)) * Math.PI * 2;
+    const isCenter = i === 0;
+    const ringScale = i % 2 === 0 ? 1.0 : 0.62;
+    pts.push({
+      x: cx + (isCenter ? 0 : Math.cos(a) * rx * ringScale),
+      y: cy + (isCenter ? 0 : Math.sin(a) * ry * ringScale),
+      order: orderStart + (i / Math.max(1, count - 1)) * orderSpan,
+      part: 1,
+    });
+  }
+  return pts;
+}
+
+function makeArtNose(cx, cy, orderStart, orderSpan, count = 6) {
+  const pts = [];
+  for (let i = 0; i < count; i++) {
+    const isCenter = i === 0;
+    const a = -Math.PI * 0.5 + ((i - 1) / Math.max(1, count - 1)) * Math.PI * 2;
+    pts.push({
+      x: cx + (isCenter ? 0 : Math.cos(a) * 0.055),
+      y: cy + (isCenter ? 0 : Math.sin(a) * 0.062),
+      order: orderStart + (i / Math.max(1, count - 1)) * orderSpan,
+      part: 2,
+    });
+  }
+  return pts;
+}
+
+function makeArtLineStroke(x0, y0, x1, y1, count, orderStart, orderSpan, part = 4) {
+  const pts = [];
+  for (let i = 0; i < count; i++) {
+    const t = count === 1 ? 0.5 : i / (count - 1);
+    pts.push({
+      x: x0 + (x1 - x0) * t,
+      y: y0 + (y1 - y0) * t,
+      order: orderStart + t * orderSpan,
+      part,
+    });
+  }
+  return pts;
+}
+
+function makeArtArcStroke(cx, cy, r, angStart, angEnd, count, orderStart, orderSpan, part = 4, rxScale = 1, ryScale = 1, rnd = null) {
+  const pts = [];
+  for (let i = 0; i < count; i++) {
+    const t = count === 1 ? 0.5 : i / (count - 1);
+    const ang = angStart + (angEnd - angStart) * t;
+    const rr = r + (rnd ? (rnd() - 0.5) * 0.010 : 0);
+    pts.push({
+      x: cx + Math.cos(ang) * rr * rxScale,
+      y: cy + Math.sin(ang) * rr * ryScale,
+      order: orderStart + t * orderSpan,
+      part,
+    });
+  }
+  return pts;
+}
+
+function makeArtHeartEye(cx, cy, scale, count, orderStart, orderSpan) {
+  const pts = [];
+  for (let i = 0; i < count; i++) {
+    const t = (i / count) * Math.PI * 2;
+    const hx = 16 * Math.pow(Math.sin(t), 3);
+    const hy = 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t);
+    pts.push({
+      x: cx + (hx / 16) * scale,
+      y: cy + ((hy + 2.2) / 16) * scale,
+      order: orderStart + (i / Math.max(1, count - 1)) * orderSpan,
+      part: 4,
+    });
+  }
+  return pts;
+}
+
+function tagArt(pts, anim, px, py) {
+  for (let i = 0; i < pts.length; i++) {
+    pts[i].anim = anim;
+    pts[i].px = px;
+    pts[i].py = py;
+  }
+  return pts;
+}
+
+const IDLE_ART_SHAPES = {
+  smiley() {
+    const rnd = mulberry32(42077);
+    return [
+      ...makeArtOuterCircle(rnd),
+      ...tagArt(makeArtOvalEye(-0.34, 0.25, 14, 0.59, 0.09), 1, -0.34, 0.25),
+      ...tagArt(makeArtOvalEye(0.34, 0.25, 14, 0.69, 0.09), 2, 0.34, 0.25),
+      ...makeArtNose(0.0, 0.02, 0.80, 0.05, 6),
+      ...tagArt(makeArtArcStroke(0.0, -0.04, 0.48, -0.80 * Math.PI, -0.20 * Math.PI, 26, 0.86, 0.14, 3, 1, 1, rnd), 3, 0.0, -0.34),
+    ];
+  },
+  cute() {
+    const rnd = mulberry32(42078);
+    return [
+      ...makeArtOuterCircle(rnd),
+      ...tagArt(makeArtArcStroke(-0.34, 0.20, 0.16, 0.86 * Math.PI, 0.14 * Math.PI, 16, 0.58, 0.09, 4), 1, -0.34, 0.26),
+      ...tagArt(makeArtArcStroke(0.34, 0.20, 0.16, 0.86 * Math.PI, 0.14 * Math.PI, 16, 0.68, 0.09, 4), 2, 0.34, 0.26),
+      // Cute parallel rosy cheek blush marks (8 leaves each side)
+      ...tagArt(makeArtLineStroke(-0.63, -0.06, -0.50, 0.04, 4, 0.78, 0.02, 2), 9, -0.52, -0.02),
+      ...tagArt(makeArtLineStroke(-0.54, -0.08, -0.41, 0.02, 4, 0.80, 0.02, 2), 9, -0.52, -0.02),
+      ...tagArt(makeArtLineStroke(0.41, 0.02, 0.54, -0.08, 4, 0.82, 0.02, 2), 9, 0.52, -0.02),
+      ...tagArt(makeArtLineStroke(0.50, 0.04, 0.63, -0.06, 4, 0.84, 0.02, 2), 9, 0.52, -0.02),
+      // Sweet tiny smile
+      ...tagArt(makeArtArcStroke(0.0, -0.04, 0.23, -0.82 * Math.PI, -0.18 * Math.PI, 16, 0.88, 0.12, 3, 1, 1, rnd), 3, 0.0, -0.24),
+    ];
+  },
+  happy_eyes() {
+    const rnd = mulberry32(42079);
+    return [
+      ...makeArtOuterCircle(rnd),
+      ...tagArt(makeArtArcStroke(-0.35, 0.16, 0.15, 0.86 * Math.PI, 0.14 * Math.PI, 16, 0.59, 0.09, 4), 1, -0.35, 0.22),
+      ...tagArt(makeArtArcStroke(0.35, 0.16, 0.15, 0.86 * Math.PI, 0.14 * Math.PI, 16, 0.69, 0.09, 4), 2, 0.35, 0.22),
+      ...makeArtNose(0.0, 0.02, 0.80, 0.05, 6),
+      ...tagArt(makeArtArcStroke(0.0, -0.02, 0.50, -0.82 * Math.PI, -0.18 * Math.PI, 28, 0.86, 0.14, 3, 1, 1, rnd), 3, 0.0, -0.34),
+    ];
+  },
+  wink() {
+    const rnd = mulberry32(42081);
+    return [
+      ...makeArtOuterCircle(rnd),
+      ...tagArt(makeArtOvalEye(-0.34, 0.25, 14, 0.59, 0.09), 1, -0.34, 0.25),
+      ...tagArt(makeArtArcStroke(0.35, 0.18, 0.15, 0.86 * Math.PI, 0.14 * Math.PI, 14, 0.69, 0.09, 4), 2, 0.35, 0.24),
+      ...makeArtNose(0.0, 0.02, 0.80, 0.05, 6),
+      ...tagArt(makeArtArcStroke(0.03, -0.03, 0.46, -0.76 * Math.PI, -0.15 * Math.PI, 24, 0.86, 0.14, 3, 1, 1, rnd), 3, 0.03, -0.34),
+    ];
+  },
+  surprised() {
+    const rnd = mulberry32(42083);
+    const mouthO = [];
+    const mCount = 26;
+    for (let i = 0; i < mCount; i++) {
+      const a = Math.PI * 0.5 - (i / mCount) * Math.PI * 2;
+      mouthO.push({
+        x: Math.cos(a) * 0.16,
+        y: -0.26 + Math.sin(a) * 0.19,
+        order: 0.82 + (i / Math.max(1, mCount - 1)) * 0.18,
+        part: 4,
+      });
+    }
+    return [
+      ...makeArtOuterCircle(rnd),
+      ...tagArt(makeArtOvalEye(-0.34, 0.26, 16, 0.59, 0.10, 0.10, 0.125), 1, -0.34, 0.26),
+      ...tagArt(makeArtOvalEye(0.34, 0.26, 16, 0.70, 0.10, 0.10, 0.125), 2, 0.34, 0.26),
+      ...tagArt(mouthO, 3, 0.0, -0.26),
+    ];
+  },
+  sleepy() {
+    const rnd = mulberry32(42085);
+    return [
+      ...makeArtOuterCircle(rnd),
+      ...tagArt(makeArtArcStroke(-0.35, 0.29, 0.14, -0.85 * Math.PI, -0.15 * Math.PI, 16, 0.59, 0.09, 4), 1, -0.35, 0.20),
+      ...tagArt(makeArtArcStroke(0.35, 0.29, 0.14, -0.85 * Math.PI, -0.15 * Math.PI, 16, 0.69, 0.09, 4), 2, 0.35, 0.20),
+      ...tagArt(makeArtNose(0.0, 0.02, 0.80, 0.05, 6), 3, 0.0, 0.02),
+      ...tagArt(makeArtArcStroke(0.0, -0.12, 0.28, -0.74 * Math.PI, -0.26 * Math.PI, 16, 0.87, 0.13, 3, 1, 1, rnd), 3, 0.0, -0.32),
+    ];
+  },
+  cat() {
+    const rnd = mulberry32(42087);
+    return [
+      ...makeArtOuterCircle(rnd),
+      // Left pointed cat ear
+      ...tagArt(makeArtLineStroke(-0.74, 0.56, -0.60, 1.08, 10, 0.57, 0.03, 4), 5, -0.48, 0.72),
+      ...tagArt(makeArtLineStroke(-0.60, 1.08, -0.22, 0.86, 10, 0.60, 0.03, 4), 5, -0.48, 0.72),
+      // Right pointed cat ear
+      ...tagArt(makeArtLineStroke(0.22, 0.86, 0.60, 1.08, 10, 0.63, 0.03, 4), 6, 0.48, 0.72),
+      ...tagArt(makeArtLineStroke(0.60, 1.08, 0.74, 0.56, 10, 0.66, 0.03, 4), 6, 0.48, 0.72),
+      // Eyes & nose
+      ...tagArt(makeArtOvalEye(-0.34, 0.25, 14, 0.70, 0.04), 1, -0.34, 0.25),
+      ...tagArt(makeArtOvalEye(0.34, 0.25, 14, 0.74, 0.04), 2, 0.34, 0.25),
+      ...makeArtNose(0.0, 0.05, 0.79, 0.02, 6),
+      // :3 cat mouth
+      ...tagArt(makeArtArcStroke(-0.17, -0.09, 0.17, -0.92 * Math.PI, -0.08 * Math.PI, 14, 0.82, 0.04, 4), 3, 0.0, -0.18),
+      ...tagArt(makeArtArcStroke(0.17, -0.09, 0.17, -0.92 * Math.PI, -0.08 * Math.PI, 14, 0.86, 0.04, 4), 3, 0.0, -0.18),
+      // 6 whiskers (3 left, 3 right)
+      ...tagArt(makeArtLineStroke(-0.60, 0.08, -1.06, 0.16, 6, 0.90, 0.016, 4), 7, -0.60, -0.04),
+      ...tagArt(makeArtLineStroke(-0.62, -0.04, -1.08, -0.04, 6, 0.916, 0.016, 4), 7, -0.60, -0.04),
+      ...tagArt(makeArtLineStroke(-0.60, -0.16, -1.04, -0.24, 6, 0.932, 0.016, 4), 7, -0.60, -0.04),
+      ...tagArt(makeArtLineStroke(0.60, 0.08, 1.06, 0.16, 6, 0.948, 0.016, 4), 8, 0.60, -0.04),
+      ...tagArt(makeArtLineStroke(0.62, -0.04, 1.08, -0.04, 6, 0.964, 0.016, 4), 8, 0.60, -0.04),
+      ...tagArt(makeArtLineStroke(0.60, -0.16, 1.04, -0.24, 6, 0.980, 0.016, 4), 8, 0.60, -0.04),
+    ];
+  },
+  heart_eyes() {
+    const rnd = mulberry32(42089);
+    return [
+      ...makeArtOuterCircle(rnd),
+      ...tagArt(makeArtHeartEye(-0.35, 0.23, 0.18, 24, 0.59, 0.12), 1, -0.35, 0.23),
+      ...tagArt(makeArtHeartEye(0.35, 0.23, 0.18, 24, 0.72, 0.12), 2, 0.35, 0.23),
+      ...tagArt(makeArtArcStroke(0.0, -0.04, 0.46, -0.80 * Math.PI, -0.20 * Math.PI, 24, 0.86, 0.14, 3, 1, 1, rnd), 3, 0.0, -0.34),
+    ];
+  },
+  cheeky() {
+    const rnd = mulberry32(42091);
+    return [
+      ...makeArtOuterCircle(rnd),
+      ...tagArt(makeArtOvalEye(-0.34, 0.25, 14, 0.58, 0.08), 1, -0.34, 0.25),
+      ...tagArt(makeArtArcStroke(0.35, 0.18, 0.15, 0.86 * Math.PI, 0.14 * Math.PI, 14, 0.67, 0.08, 4), 2, 0.35, 0.24),
+      // Higher clean smile so tongue hangs distinctly below it
+      ...tagArt(makeArtArcStroke(0.0, 0.06, 0.42, -0.78 * Math.PI, -0.22 * Math.PI, 20, 0.76, 0.10, 3, 1, 1, rnd), 3, 0.0, -0.30),
+      // Distinct U-shaped tongue hanging cleanly below the right side of the smile + center crease
+      ...tagArt(makeArtLineStroke(0.05, -0.35, 0.05, -0.49, 4, 0.87, 0.025, 4), 4, 0.16, -0.34),
+      ...tagArt(makeArtArcStroke(0.16, -0.49, 0.11, -Math.PI, 0, 9, 0.895, 0.045, 4, 1.0, 1.18), 4, 0.16, -0.34),
+      ...tagArt(makeArtLineStroke(0.27, -0.49, 0.27, -0.31, 4, 0.94, 0.025, 4), 4, 0.16, -0.34),
+      ...tagArt(makeArtLineStroke(0.16, -0.35, 0.16, -0.52, 4, 0.965, 0.03, 4), 4, 0.16, -0.34),
+    ];
+  },
+  arrow_left() {
+    return [
+      ...tagArt(makeArtLineStroke(0.86, 0.032, -0.78, 0.032, 24, 0.00, 0.26, 4), 10, 0.0, 0.0),
+      ...tagArt(makeArtLineStroke(0.86, -0.032, -0.78, -0.032, 24, 0.26, 0.26, 4), 10, 0.0, 0.0),
+      ...tagArt(makeArtLineStroke(-0.86, 0.0, -0.14, 0.56, 32, 0.54, 0.23, 4), 10, 0.0, 0.0),
+      ...tagArt(makeArtLineStroke(-0.86, 0.0, -0.14, -0.56, 32, 0.77, 0.23, 4), 10, 0.0, 0.0),
+    ];
+  },
+  arrow_right() {
+    return [
+      ...tagArt(makeArtLineStroke(-0.86, 0.032, 0.78, 0.032, 24, 0.00, 0.26, 4), 10, 0.0, 0.0),
+      ...tagArt(makeArtLineStroke(-0.86, -0.032, 0.78, -0.032, 24, 0.26, 0.26, 4), 10, 0.0, 0.0),
+      ...tagArt(makeArtLineStroke(0.86, 0.0, 0.14, 0.56, 32, 0.54, 0.23, 4), 10, 0.0, 0.0),
+      ...tagArt(makeArtLineStroke(0.86, 0.0, 0.14, -0.56, 32, 0.77, 0.23, 4), 10, 0.0, 0.0),
+    ];
+  },
+};
+export const IDLE_ART_KEYS = Object.keys(IDLE_ART_SHAPES);
+const NON_CIRCULAR_SHAPES = new Set(['arrow_left', 'arrow_right']);
+const NON_SPIN_SHAPES = new Set(['cat', 'arrow_left', 'arrow_right']);
+export const IDLE_FACE_KEYS = IDLE_ART_KEYS.filter((k) => !NON_CIRCULAR_SHAPES.has(k));
+const IDLE_ART_ANIM_TYPE = {
+  smiley: 1,
+  wink: 2,
+  cheeky: 3,
+  cute: 4,
+  happy_eyes: 4,
+  cat: 5,
+  heart_eyes: 6,
+  surprised: 7,
+  sleepy: 8,
+  arrow_left: 9,
+  arrow_right: 10,
+};
 
 // Atlas layout: 4 columns x 2 rows of 256px tiles (1024x512). Shared with shared/trails.js.
 export const LEAF_ATLAS_COLS = 4;
@@ -367,6 +637,7 @@ const LEAF_SPIRIT_VERT = /* glsl */ `
   attribute vec4 aLeafStyle;   // x: atlasTile, y: isSwirl, z: tint (-1..1), w: warmth (0..1)
   attribute vec4 aLeafPile;    // x: pileRNorm, y: pileAngle, z: pileLayerDepth, w: settleOrder
   attribute vec4 aLeafMeta;    // x: role (0..3), y: wakeT (0..1), z: orbitTilt, w: sizeSeed (0..1)
+  attribute vec4 aArtTarget;   // x,y: 2D shape coords (-1..1), z: order (0..1), w: 0=none, 1=outline, 2=eye, 3=mouth
   attribute float aLeafIdx;
   attribute vec3 aColLight;
   attribute vec3 aColMid;
@@ -397,6 +668,15 @@ const LEAF_SPIRIT_VERT = /* glsl */ `
   uniform float uLandSpill;
   uniform float uDance;         // 0..1 whirlwind column amount
   uniform float uDancePhase;
+  uniform float uArtBuild;      // 0..1 staggered build progress
+  uniform float uArtRelease;    // 0..1 staggered return progress
+  uniform float uArtAmt;        // 0..1 global idle art presence
+  uniform float uArtPhase;      // continuous wind sway clock
+  uniform vec2 uArtDir;         // fixed 2D plane normal XZ (facing direction locked at start)
+  uniform float uArtCircleMode; // 0 = sweep arc, 1 = clockwise train chase
+  uniform float uArtRingRot;    // outer ring rotation during holding
+  uniform float uBoost;         // 0..1 shift+move >3s boost intensity
+  uniform float uBoostSpinPhase; // monotonic clockwise corkscrew angle
   uniform vec2 uAtlasGrid;
   uniform vec3 uWakePts[10];
   uniform vec3 uSunDir;
@@ -420,6 +700,7 @@ const LEAF_SPIRIT_VERT = /* glsl */ `
   varying float vSunSide;
   varying float vInnerGlow;
   varying float vWetMask;
+  varying float vArtAccent;
 
   mat3 rotY(float a) {
     float c = cos(a), s = sin(a);
@@ -566,29 +847,36 @@ const LEAF_SPIRIT_VERT = /* glsl */ `
       float elev = (v - 0.5) * 2.0;
       float latR = sqrt(max(0.06, 1.0 - elev * elev));
       float rad3D = (0.04 + 0.27 * volR) * uHollowness * uMassScale;
-      rad3D *= mix(1.0, 1.38, uGlideOpen);
+      rad3D *= mix(1.0, 1.38, uGlideOpen) * mix(1.0, 0.94, uBoost * (1.0 - uGlideOpen));
       float bAng = streamAng + orbitTilt * 0.6;
-      vec3 offset = right * (cos(bAng) * latR * rad3D)
-        + localUp * (elev * rad3D * mix(0.95, 0.45, uGlideOpen) + 0.08 * uMassScale * uSquash)
-        + fwd * (sin(bAng) * latR * rad3D * 1.15);
+      float xR = cos(bAng) * latR * rad3D;
+      float yU = elev * rad3D * mix(0.95, 0.45, uGlideOpen);
+      float zF = sin(bAng) * latR * rad3D * 1.15;
+      // Direct monotonic clockwise angle around flight axis (no uBoost blend/multiply jump)
+      float cs = cos(uBoostSpinPhase), sn = sin(uBoostSpinPhase);
+      float rxR = xR * cs - yU * sn;
+      float ryU = xR * sn + yU * cs;
+      vec3 offset = right * rxR
+        + localUp * (ryU + 0.08 * uMassScale * uSquash)
+        + fwd * zF;
       spiritPos = spinePt + offset;
       vCoreDepth = clamp(0.18 + 0.82 * volR, 0.0, 1.0);
     } else if (role < 1.5) {
       // Role 1: Volumetric Mid-Body - fills core-to-shoulder transition smoothly into wake
       float midVol = 0.28 + 0.72 * volR;
       float mR = (0.04 + (0.26 * bodyEnv + abs(aLeafOrbit.z) * 0.05) * midVol) * uHollowness * uMassScale;
-      mR *= mix(1.0, 1.56, uGlideOpen);
-      float mAng = streamAng - wakeT * (0.9 + 1.1 * uSpeedNorm);
+      mR *= mix(1.0, 1.56, uGlideOpen) * mix(1.0, 0.88, uBoost * (1.0 - uGlideOpen));
+      float mAng = streamAng - wakeT * (0.9 + 1.1 * uSpeedNorm + 1.8 * uBoost) + uBoostSpinPhase;
       vec3 offset = right * (cos(mAng) * mR)
-        + localUp * (sin(mAng) * mR * mix(0.88, 0.44, uGlideOpen) + 0.04 * (1.0 - wakeT) * uMassScale);
+        + localUp * (sin(mAng) * mR * mix(0.88, 0.44, uGlideOpen) + 0.04 * (1.0 - wakeT) * uMassScale * (1.0 - uBoost * 0.65));
       spiritPos = spinePt + offset;
       vCoreDepth = clamp(0.28 + 0.72 * midVol, 0.0, 1.0);
     } else if (role < 2.5) {
       // Role 2: Trailing Ribbon Wake - leaves flowing smoothly along curved flight path
       float taper = 1.0 - 0.62 * pow(wakeT, 0.88);
       float wR = (0.07 + 0.18 * taper + abs(aLeafOrbit.z) * 0.06) * uHollowness * uMassScale;
-      wR *= mix(1.0, 1.68, uGlideOpen);
-      float ribbonAng = streamAng - wakeT * (1.8 + 2.8 * uSpeedNorm);
+      wR *= mix(1.0, 1.68, uGlideOpen) * mix(1.0, 0.88, uBoost * (1.0 - uGlideOpen));
+      float ribbonAng = streamAng - wakeT * (1.8 + 2.8 * uSpeedNorm + 2.0 * uBoost) + uBoostSpinPhase;
       float flutterWave = sin(uFlutterPhase * 2.0 - wakeT * 5.8 + vPhase * 5.0) * (0.032 + 0.085 * wakeT) * uAmorphAmp;
       vec3 offset = right * (cos(ribbonAng) * wR + flutterWave)
         + localUp * (sin(ribbonAng) * wR * mix(0.66, 0.36, uGlideOpen) + cos(uFlutterPhase * 1.65 - wakeT * 4.8 + vPhase * 3.0) * 0.028 * wakeT);
@@ -598,8 +886,8 @@ const LEAF_SPIRIT_VERT = /* glsl */ `
     } else {
       // Role 3: Loose Airy Edge Leaves - buoyant outer leaves catching gentle currents
       float sR = (0.23 + 0.15 * bodyEnv + abs(aLeafOrbit.z) * 0.09) * uHollowness * uMassScale;
-      sR *= mix(1.0, 1.72, uGlideOpen);
-      float sAng = streamAng + sin(uFlutterPhase * 0.7 + vPhase * 8.0) * 0.45;
+      sR *= mix(1.0, 1.72, uGlideOpen) * mix(1.0, 0.90, uBoost * (1.0 - uGlideOpen));
+      float sAng = streamAng + sin(uFlutterPhase * 0.7 + vPhase * 8.0) * 0.45 - wakeT * (1.6 * uBoost) + uBoostSpinPhase;
       vec3 offset = right * (cos(sAng) * sR) + localUp * (sin(sAng) * sR * 0.65 + sin(tA) * 0.06);
       spiritPos = spinePt + offset;
       vCoreDepth = 1.0;
@@ -668,6 +956,21 @@ const LEAF_SPIRIT_VERT = /* glsl */ `
     vec3 dancePos = vec3(cos(dAng) * dRad, (0.14 + colH * 1.52) * uMassScale, sin(dAng) * dRad);
     formPos = mix(formPos, dancePos, dEase);
 
+    // 2c. Parent leaves participating in 2D art lift slightly and shrink smoothly as 3 micro-leaves bloom out
+    float splitScale = 1.0;
+    if (aArtTarget.w > 0.5 && uArtAmt > 0.001) {
+      float t0 = aArtTarget.z * 0.72;
+      float leafProg = clamp((uArtBuild - t0) / 0.28, 0.0, 1.0);
+      float leafEase = leafProg * leafProg * (3.0 - 2.0 * leafProg);
+      float rDelay = (1.0 - aArtTarget.z) * 0.38;
+      float rProg = clamp((uArtRelease - rDelay) / 0.62, 0.0, 1.0);
+      float rEase = rProg * rProg * (3.0 - 2.0 * rProg);
+      float splitAmt = leafEase * (1.0 - rEase) * uArtAmt * (1.0 - dEase);
+      formPos.y += sin(3.14159265 * clamp(splitAmt, 0.0, 1.0)) * 0.07 * uMassScale;
+      splitScale = 1.0 - smoothstep(0.0, 0.28, splitAmt);
+    }
+    vArtAccent = 0.0;
+
     // 3. Spawn coalesce from scattered leaves
     float scAng = aLeafProps.w + (1.0 - ease) * 1.25;
     float scRad = aLeafProps.z;
@@ -714,6 +1017,11 @@ const LEAF_SPIRIT_VERT = /* glsl */ `
     vec3 calmX = normalize(vec3(pX.x, 0.0, pX.z) + vec3(0.001, 0.0, 0.0));
     float moveAlign = smoothstep(0.03, 0.42, uSpeedNorm);
     vec3 flowDir = normalize(fwd + right * ((vPhase - 0.5) * 0.34 + sin(uFlutterPhase * 1.45 - wakeT * 4.4 + vPhase * 8.0) * 0.16));
+    if (uBoost > 0.01) {
+      float helixAng = streamAng - wakeT * 2.0 + uBoostSpinPhase;
+      vec3 helixTan = normalize(fwd * 0.76 + (-right * sin(helixAng) + localUp * cos(helixAng)) * 0.65);
+      flowDir = normalize(mix(flowDir, helixTan, uBoost * 0.28));
+    }
     float alignSign = dot(calmX, flowDir) < 0.0 ? -1.0 : 1.0;
     vec3 aX = normalize(mix(calmX, flowDir * alignSign, moveAlign));
 
@@ -754,7 +1062,7 @@ const LEAF_SPIRIT_VERT = /* glsl */ `
     float effSeed = mix(sizeSeed, 0.36 + 0.64 * sizeSeed, pileWeight * 0.65);
     float sizeDiversity = mix(sMin, sMax, effSeed) * aLeafProps.x * tileAreaComp(tileIdx);
     float pileSizeBoost = mix(1.0, 1.32, pileWeight);
-    float sc = uLeafScale * sizeDiversity * fadeIn * present * (0.82 + 0.24 * uMassScale) * pileSizeBoost;
+    float sc = uLeafScale * sizeDiversity * fadeIn * present * (0.82 + 0.24 * uMassScale) * pileSizeBoost * splitScale;
 
     // Living leaf: gentle animated cupping + slow twist (calmer & flatter when shingled in pile)
     vec3 lp = position;
@@ -802,6 +1110,345 @@ const LEAF_SPIRIT_VERT = /* glsl */ `
   }
 `;
 
+const ART_LEAF_VERT = /* glsl */ `
+  attribute vec4 aArtStart;    // x,y,z: parent mound resting pos at massScale=1, w: subIdx (0..2)
+  attribute vec4 aArtTarget;   // x,y: 2D shape coords, z: order (0..1), w: 0=inactive, 1..5=part+1
+  attribute vec4 aLeafStyle;   // x: atlasTile, y: unused, z: tint, w: warmth
+  attribute vec4 aLeafProps;   // x: microJitter, y: phase
+  attribute vec3 aColLight;
+  attribute vec3 aColMid;
+  attribute vec3 aColShadow;
+
+  uniform float uFlutterPhase;
+  uniform float uPileHeight;
+  uniform float uGust;
+  uniform vec2 uGustDir;
+  uniform float uLeafScale;
+  uniform float uMassScale;
+  uniform float uDance;
+  uniform float uArtBuild;
+  uniform float uArtRelease;
+  uniform float uArtAmt;
+  uniform float uArtPhase;
+  uniform vec2 uArtDir;
+  uniform float uArtCircleMode;
+  uniform float uArtRingRot;
+  uniform float uArtAnimType;
+  uniform float uArtHoldTime;
+  uniform float uArtHoldAmt;
+  uniform vec2 uAtlasGrid;
+  uniform vec3 uSunDir;
+  uniform vec3 uCorePos;
+
+  varying vec2 vAtlasUv;
+  varying vec3 vNormalW;
+  varying vec3 vWorldPos;
+  varying vec3 vColLight;
+  varying vec3 vColMid;
+  varying vec3 vColShadow;
+  varying float vPhase;
+  varying float vHeightNorm;
+  varying float vTint;
+  varying float vWarm;
+  varying float vCoreDepth;
+  varying float vShadowAO;
+  varying float vSunSide;
+  varying float vInnerGlow;
+  varying float vWetMask;
+  varying float vArtAccent;
+
+  float tileAreaComp(float t) {
+    if (t > 5.5 && t < 6.5) return 1.32;
+    if (t > 1.5 && t < 2.5) return 1.12;
+    if (t > 6.5) return 1.06;
+    return 1.0;
+  }
+
+  vec2 rot2D(vec2 p, float a) {
+    float c = cos(a), s = sin(a);
+    return vec2(p.x * c - p.y * s, p.x * s + p.y * c);
+  }
+
+  // Sharp natural blink pulse (0 = open, 1 = closed) starting ~0.55s after hold begins
+  float blinkEnv(float t, float period, float offset) {
+    float ph = mod(max(0.0, t + offset), period);
+    float up = smoothstep(0.0, 0.11, ph);
+    float dn = 1.0 - smoothstep(0.11, 0.25, ph);
+    return up * dn;
+  }
+
+  void main() {
+    float tileIdx = floor(aLeafStyle.x + 0.5);
+    float colIdx = mod(tileIdx, uAtlasGrid.x);
+    float rowIdx = floor(tileIdx / uAtlasGrid.x);
+    vec2 padUv = mix(vec2(0.015), vec2(0.985), uv);
+    vAtlasUv = vec2((colIdx + padUv.x) / uAtlasGrid.x, ((uAtlasGrid.y - 1.0 - rowIdx) + padUv.y) / uAtlasGrid.y);
+
+    if (aArtTarget.w < 0.5 || uArtAmt <= 0.001 || uDance > 0.85) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      return;
+    }
+
+    float rDelay = (1.0 - aArtTarget.z) * 0.38;
+    float rProg = clamp((uArtRelease - rDelay) / 0.62, 0.0, 1.0);
+    float rEase = rProg * rProg * (3.0 - 2.0 * rProg);
+
+    float leafEase = 0.0;
+    vec2 artPlaceXY = aArtTarget.xy;
+    if (aArtTarget.w < 1.5 && uArtCircleMode > 0.5) {
+      float frac = clamp(aArtTarget.z / 0.56, 0.0, 1.0);
+      float liftProg = clamp((uArtBuild - frac * 0.44) / 0.14, 0.0, 1.0);
+      leafEase = liftProg * liftProg * liftProg * (liftProg * (liftProg * 6.0 - 15.0) + 10.0);
+      float bSoft = 1.0 - pow(1.0 - clamp(uArtBuild / 0.64, 0.0, 1.0), 1.55);
+      float maxArc = (1.0 - frac) * (83.0 / 84.0);
+      float curArc = clamp((bSoft - frac * 0.78) * 1.24, 0.0, maxArc);
+      float curAng = -1.5707963 - curArc * 6.2831853;
+      float rRing = 0.92 + (fract(aLeafProps.y * 7.13) - 0.5) * 0.018;
+      artPlaceXY = vec2(cos(curAng), sin(curAng)) * rRing;
+    } else {
+      float t0 = aArtTarget.z * 0.72;
+      float leafProg = clamp((uArtBuild - t0) / 0.28, 0.0, 1.0);
+      leafEase = leafProg * leafProg * leafProg * (leafProg * (leafProg * 6.0 - 15.0) + 10.0);
+    }
+
+    float danceFade = 1.0 - smoothstep(0.0, 0.5, uDance);
+    float artW = leafEase * (1.0 - rEase) * uArtAmt * danceFade;
+    if (artW <= 0.002) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      return;
+    }
+
+    vColLight = aColLight;
+    vColMid = aColMid;
+    vColShadow = aColShadow;
+    vPhase = aLeafProps.y;
+    vTint = aLeafStyle.z;
+    vWarm = aLeafStyle.w;
+
+    float artInFlight = sin(3.14159265 * clamp(artW, 0.0, 1.0));
+    vec3 artFwd = normalize(vec3(uArtDir.x, 0.0, uArtDir.y) + vec3(0.0, 0.0, 0.0001));
+    vec3 artRight = vec3(artFwd.z, 0.0, -artFwd.x);
+    vec3 artUp = vec3(0.0, 1.0, 0.0);
+
+    vec3 startPos = aArtStart.xyz * uMassScale;
+    float subAng = aArtStart.w * 2.0943951 + vPhase * 6.2831;
+    startPos += vec3(cos(subAng), 0.35, sin(subAng)) * (0.06 * artInFlight * uMassScale);
+
+    vec3 flightArc = vec3(0.0);
+    if (aArtTarget.w < 1.5 && uArtCircleMode > 0.5) {
+      flightArc = artFwd * (artInFlight * 0.14) - artUp * (0.10 * (1.0 - leafEase) * artInFlight);
+    } else if (aArtTarget.w < 1.5) {
+      float leadAng = (1.0 - leafEase) * 0.95;
+      float lc = cos(leadAng), ls = sin(leadAng);
+      float sweepR = 1.0 + artInFlight * 0.22;
+      artPlaceXY = vec2(
+        aArtTarget.x * lc - aArtTarget.y * ls,
+        aArtTarget.x * ls + aArtTarget.y * lc
+      ) * sweepR;
+      flightArc = artFwd * (artInFlight * 0.16) - artUp * (0.12 * (1.0 - leafEase) * artInFlight);
+    } else {
+      float sWave = sin(leafEase * 4.712389 + vPhase * 6.2831);
+      flightArc = artRight * (sWave * 0.14 * artInFlight)
+        + artFwd * (0.20 * artInFlight)
+        - artUp * (0.14 * (1.0 - leafEase) * artInFlight);
+    }
+
+    if (aArtTarget.w < 1.5 && abs(uArtRingRot) > 0.0001) {
+      float rc = cos(uArtRingRot), rs = sin(uArtRingRot);
+      artPlaceXY = vec2(
+        artPlaceXY.x * rc + artPlaceXY.y * rs,
+        -artPlaceXY.x * rs + artPlaceXY.y * rc
+      );
+    }
+
+    float holdW = uArtHoldAmt * leafEase * (1.0 - rEase);
+    if (holdW > 0.001 && aLeafStyle.y > 0.5) {
+      float animGrp = floor(aLeafStyle.y + 0.5);
+      vec2 piv = aLeafProps.zw;
+      float ht = uArtHoldTime;
+
+      if (uArtAnimType < 1.5) {
+        // 1: smiley (natural blink + gentle smile breath)
+        if (animGrp < 2.5) {
+          float b = max(blinkEnv(ht, 2.5, 1.95), blinkEnv(ht, 5.0, 4.10)) * holdW;
+          vec2 d = artPlaceXY - piv;
+          d.y *= mix(1.0, 0.14, b);
+          d.x *= mix(1.0, 1.16, b);
+          artPlaceXY = piv + d;
+        } else if (animGrp > 2.5 && animGrp < 3.5) {
+          artPlaceXY.y += sin(ht * 2.2) * 0.016 * holdW;
+        }
+      } else if (uArtAnimType < 2.5) {
+        // 2: wink (left eye soft blink + right wink arc bounce + cheeky smile)
+        if (animGrp < 1.5) {
+          float b = blinkEnv(ht, 2.8, 1.8) * holdW;
+          vec2 d = artPlaceXY - piv;
+          d.y *= mix(1.0, 0.18, b);
+          artPlaceXY = piv + d;
+        } else if (animGrp < 2.5) {
+          float w = 0.5 + 0.5 * sin(ht * 3.8);
+          vec2 d = artPlaceXY - piv;
+          d *= 1.0 + 0.06 * w * holdW;
+          artPlaceXY = piv + d + vec2(0.0, w * 0.032 * holdW);
+        } else if (animGrp < 3.5) {
+          artPlaceXY.y += sin(ht * 3.8) * 0.018 * holdW;
+        }
+      } else if (uArtAnimType < 3.5) {
+        // 3: cheeky (quick left blink + right wink + playful wagging tongue)
+        if (animGrp < 1.5) {
+          float b = blinkEnv(ht, 2.6, 1.9) * holdW;
+          vec2 d = artPlaceXY - piv;
+          d.y *= mix(1.0, 0.15, b);
+          artPlaceXY = piv + d;
+        } else if (animGrp < 2.5) {
+          artPlaceXY.y += sin(ht * 4.4) * 0.022 * holdW;
+        } else if (animGrp > 3.5 && animGrp < 4.5) {
+          float wag = sin(ht * 5.2) * 0.16 * holdW;
+          artPlaceXY = piv + rot2D(artPlaceXY - piv, wag);
+          artPlaceXY.y -= abs(sin(ht * 5.2)) * 0.020 * holdW;
+        }
+      } else if (uArtAnimType < 4.5) {
+        // 4: cute / happy_eyes (cheerful eye bounce + blush pulse + widen smile)
+        if (animGrp < 2.5) {
+          float bnc = abs(sin(ht * 3.0)) * holdW;
+          vec2 d = artPlaceXY - piv;
+          d *= 1.0 + 0.05 * sin(ht * 3.0) * holdW;
+          artPlaceXY = piv + d + vec2(0.0, bnc * 0.042);
+        } else if (animGrp > 8.5 && animGrp < 9.5) {
+          vec2 d = artPlaceXY - piv;
+          artPlaceXY = piv + d * (1.0 + 0.10 * sin(ht * 3.0) * holdW);
+        } else if (animGrp > 2.5 && animGrp < 3.5) {
+          vec2 d = artPlaceXY - piv;
+          d.x *= 1.0 + 0.05 * sin(ht * 3.0) * holdW;
+          artPlaceXY = piv + d;
+        }
+      } else if (uArtAnimType < 5.5) {
+        // 5: cat (cat blink + alternating ear twitch + whisker wiggle + :3 mouth bob)
+        if (animGrp < 2.5) {
+          float b = blinkEnv(ht, 2.7, 2.05) * holdW;
+          vec2 d = artPlaceXY - piv;
+          d.y *= mix(1.0, 0.12, b);
+          artPlaceXY = piv + d;
+        } else if (animGrp > 4.5 && animGrp < 5.5) {
+          float tw = blinkEnv(ht, 2.3, 1.7) * holdW;
+          artPlaceXY = piv + rot2D(artPlaceXY - piv, tw * 0.16);
+        } else if (animGrp > 5.5 && animGrp < 6.5) {
+          float tw = blinkEnv(ht, 2.3, 0.6) * holdW;
+          artPlaceXY = piv + rot2D(artPlaceXY - piv, -tw * 0.16);
+        } else if (animGrp > 6.5 && animGrp < 8.5) {
+          float sgn = animGrp < 7.5 ? 1.0 : -1.0;
+          float ph = animGrp > 7.5 ? 0.8 : 0.0;
+          float wig = sgn * sin(ht * 4.2 + ph) * 0.08 * holdW;
+          artPlaceXY = piv + rot2D(artPlaceXY - piv, wig);
+        } else if (animGrp > 2.5 && animGrp < 3.5) {
+          artPlaceXY.y += sin(ht * 2.6) * 0.012 * holdW;
+        }
+      } else if (uArtAnimType < 6.5) {
+        // 6: heart_eyes (lub-dub heartbeat pulse on both hearts)
+        if (animGrp < 2.5) {
+          float hb = mod(ht, 1.25);
+          float beat = exp(-pow((hb - 0.18) / 0.09, 2.0)) * 0.18
+                     + exp(-pow((hb - 0.40) / 0.11, 2.0)) * 0.11;
+          artPlaceXY = piv + (artPlaceXY - piv) * (1.0 + beat * holdW);
+        }
+      } else if (uArtAnimType < 7.5) {
+        // 7: surprised (wide-eyed subtle pulse + O-mouth breathing)
+        if (animGrp < 2.5) {
+          float p = 0.5 + 0.5 * sin(ht * 3.4);
+          artPlaceXY = piv + (artPlaceXY - piv) * (1.0 + 0.07 * p * holdW);
+        } else if (animGrp < 3.5) {
+          artPlaceXY = piv + (artPlaceXY - piv) * (1.0 + 0.13 * sin(ht * 3.4) * holdW);
+        }
+      } else if (uArtAnimType < 8.5) {
+        // 8: sleepy (slow drowsy head nod/breathing bob)
+        float br = 0.5 + 0.5 * sin(ht * 1.45 - 1.5707963);
+        if (animGrp < 2.5) {
+          vec2 d = artPlaceXY - piv;
+          d.y *= mix(1.0, 0.78, br * holdW);
+          artPlaceXY = piv + d;
+        }
+        artPlaceXY.y -= br * 0.055 * holdW;
+      } else if (uArtAnimType < 9.5) {
+        // 9: arrow_left (beckoning left pulse)
+        if (animGrp > 9.5) {
+          artPlaceXY.x -= (0.5 + 0.5 * sin(ht * 3.8)) * 0.10 * holdW;
+        }
+      } else {
+        // 10: arrow_right (beckoning right pulse)
+        if (animGrp > 9.5) {
+          artPlaceXY.x += (0.5 + 0.5 * sin(ht * 3.8)) * 0.10 * holdW;
+        }
+      }
+    }
+
+    float moundH = uPileHeight * 0.84 * uMassScale;
+    float artRad = 0.68 * uMassScale;
+    vec3 artCenter = vec3(0.0, moundH + artRad + 0.10 * uMassScale, 0.0);
+
+    float swayX = sin(uArtPhase * 1.15) * 0.040 + sin(uArtPhase * 0.62 + 1.1) * 0.018;
+    float swayY = sin(uArtPhase * 0.85 + 0.7) * 0.024;
+    float swayZ = sin(uArtPhase * 1.35 + aArtTarget.x * 2.1 + aArtTarget.y * 1.5) * 0.030
+      + dot(uGustDir, artFwd.xz) * uGust * 0.075;
+    float micro = sin(uFlutterPhase * 1.45 + vPhase * 9.0) * 0.007;
+    float layerZ = aArtTarget.w > 1.5 ? 0.028 : 0.0;
+
+    vec3 artTargetPos = artCenter
+      + artRight * (artPlaceXY.x * artRad + swayX + micro)
+      + artUp * (artPlaceXY.y * artRad + swayY + cos(uFlutterPhase * 1.2 + vPhase * 7.0) * 0.006)
+      + artFwd * (layerZ + swayZ)
+      + flightArc;
+
+    vec3 centerPos = mix(startPos, artTargetPos, artW);
+
+    float tiltA = sin(uArtPhase * 1.6 + vPhase * 8.0) * 0.14;
+    float tiltB = cos(uArtPhase * 1.3 + vPhase * 6.0) * 0.12;
+    float flyWobA = sin(uFlutterPhase * 2.4 + vPhase * 11.0) * 0.55 * artInFlight;
+    float flyWobB = cos(uFlutterPhase * 2.0 + vPhase * 9.0) * 0.45 * artInFlight;
+    vec3 bN = normalize(artFwd + artRight * (tiltA + flyWobA) + artUp * (tiltB + flyWobB));
+
+    vec2 strokeTan2D = vec2(0.0, 1.0);
+    if (aArtTarget.w < 1.5) {
+      strokeTan2D = normalize(vec2(artPlaceXY.y, -artPlaceXY.x) + vec2(0.001, 0.0));
+    } else if (aArtTarget.w > 4.5) {
+      strokeTan2D = normalize(vec2(1.0, sin(vPhase * 6.2831) * 0.25));
+    } else if (aArtTarget.w > 3.5) {
+      vec2 md = aArtTarget.xy - vec2(0.0, -0.04);
+      strokeTan2D = normalize(vec2(-md.y, md.x) + vec2(0.001, 0.0));
+    } else {
+      strokeTan2D = normalize(vec2(-sin(vPhase * 6.2831), cos(vPhase * 6.2831)) * 0.25 + vec2(0.0, 1.0));
+    }
+    vec3 bX = normalize(artRight * strokeTan2D.x + artUp * strokeTan2D.y);
+    bX = normalize(bX - bN * dot(bX, bN) + vec3(0.0001, 0.0, 0.0));
+    vec3 bY = cross(bN, bX);
+    mat3 baseRot = mat3(bX, bY, bN);
+
+    float bloom = smoothstep(0.02, 0.24, artW);
+    float artSizeMul = aArtTarget.w > 4.5 ? 0.36 : (aArtTarget.w > 3.5 ? 0.42 : (aArtTarget.w > 2.5 ? 0.36 : (aArtTarget.w > 1.5 ? 0.40 : 0.50)));
+    float sc = uLeafScale * aLeafProps.x * tileAreaComp(tileIdx) * bloom * (0.82 + 0.24 * uMassScale) * artSizeMul;
+
+    vec3 lp = position;
+    float nx = lp.x / 0.11;
+    float ny = lp.y / 0.09;
+    float curlAmp = (0.008 + 0.010 * (0.5 + 0.5 * sin(uFlutterPhase * 1.3 + vPhase * 8.0))) * 0.25;
+    lp.z += (ny * ny * 0.8 - nx * nx * 0.6) * curlAmp;
+
+    vec3 localV = baseRot * (lp * sc);
+
+    vHeightNorm = clamp(centerPos.y / max(0.3, moundH + artRad * 2.0), 0.0, 1.0);
+    vCoreDepth = 0.85;
+    vShadowAO = 0.96;
+    vSunSide = dot(normalize(centerPos - uCorePos + vec3(0.0, 0.04, 0.0)), normalize(uSunDir)) * 0.5 + 0.5;
+    vInnerGlow = 0.15;
+    vWetMask = 0.0;
+    vArtAccent = (aArtTarget.w > 1.5) ? artW : 0.0;
+
+    vec4 wp = modelMatrix * vec4(centerPos + localV, 1.0);
+    vWorldPos = wp.xyz;
+    vNormalW = normalize(mat3(modelMatrix) * bN);
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
 const LEAF_DEPTH_FRAG = /* glsl */ `
   #include <packing>
   uniform sampler2D uLeafTex;
@@ -837,6 +1484,7 @@ const LEAF_SPIRIT_FRAG = /* glsl */ `
   varying float vSunSide;
   varying float vInnerGlow;
   varying float vWetMask;
+  varying float vArtAccent;
 
   float hash21(vec2 p) {
     p = fract(p * vec2(127.1, 311.7));
@@ -906,6 +1554,12 @@ const LEAF_SPIRIT_FRAG = /* glsl */ `
     float edge = 1.0 - smoothstep(0.52, 0.94, tex.a);
     col = mix(col, col * vec3(0.68, 0.78, 0.74), edge * 0.46);
 
+    // Richer darker pigment on eyes & mouth of idle 2D leaf art without crushing dark leaves to black
+    if (vArtAccent > 0.01) {
+      vec3 accCol = max(col * vec3(0.56, 0.64, 0.60), col * 0.42 + vec3(0.035, 0.045, 0.04));
+      col = mix(col, accCol, clamp(vArtAccent, 0.0, 1.0) * 0.68);
+    }
+
     // Wet leaf darkening & subtle damp sheen ONLY on the water-touching lower portion
     if (vWetMask > 0.005) {
       vec3 dampCol = col * vec3(0.52, 0.58, 0.65);
@@ -959,6 +1613,38 @@ const WIND_WISP_FRAG = /* glsl */ `
     float fine = sin((s * 16.0 - uTime * 2.1 + vMeta.y * 12.0)) * 0.5 + 0.5;
     float streak = smoothstep(0.22, 0.88, flow * 0.65 + fine * 0.35);
     float alpha = edgeFade * endFade * (0.28 + 0.72 * streak) * clamp(uEnergy, 0.0, 1.35) * mix(0.20, 0.28, uNightMix);
+    if (alpha < 0.004) discard;
+    vec3 col = mix(uColDay, uColNight, uNightMix);
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
+const BOOST_RING_VERT = /* glsl */ `
+  varying vec2 vLocalPos;
+  void main() {
+    vLocalPos = position.xy;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const BOOST_RING_FRAG = /* glsl */ `
+  uniform float uAge;
+  uniform float uSpin;
+  uniform float uFade;
+  uniform float uNightMix;
+  uniform vec3 uColDay;
+  uniform vec3 uColNight;
+  varying vec2 vLocalPos;
+  void main() {
+    float r = length(vLocalPos);
+    float normR = clamp((r - 0.22) / 0.36, 0.0, 1.0);
+    float band = pow(max(0.0, sin(normR * 3.14159265)), 1.45);
+    float ang = atan(vLocalPos.y, vLocalPos.x) + uSpin;
+    float w1 = sin(ang * 3.0 + normR * 3.4) * 0.5 + 0.5;
+    float w2 = sin(ang * 5.0 - normR * 2.2 + 1.4) * 0.5 + 0.5;
+    float streak = smoothstep(0.16, 0.86, w1 * 0.65 + w2 * 0.35);
+    float lifeFade = smoothstep(0.0, 0.16, uAge) * pow(max(0.0, 1.0 - uAge), 1.35);
+    float alpha = band * (0.30 + 0.70 * streak) * lifeFade * uFade * mix(0.50, 0.62, uNightMix);
     if (alpha < 0.004) discard;
     vec3 col = mix(uColDay, uColNight, uNightMix);
     gl_FragColor = vec4(col, alpha);
@@ -1235,6 +1921,7 @@ export function createKonoha(options = {}) {
   const aLeafStyle = new Float32Array(MAX_LEAVES * 4);
   const aLeafPile = new Float32Array(MAX_LEAVES * 4);
   const aLeafMeta = new Float32Array(MAX_LEAVES * 4);
+  const aArtTarget = new Float32Array(MAX_LEAVES * 4);
   const aLeafIdx = new Float32Array(MAX_LEAVES);
   const aColLight = new Float32Array(MAX_LEAVES * 3);
   const aColMid = new Float32Array(MAX_LEAVES * 3);
@@ -1331,12 +2018,14 @@ export function createKonoha(options = {}) {
   const attrColM = new THREE.InstancedBufferAttribute(aColMid, 3);
   const attrColS = new THREE.InstancedBufferAttribute(aColShadow, 3);
   const attrLeafIdx = new THREE.InstancedBufferAttribute(aLeafIdx, 1);
+  const attrArtTarget = new THREE.InstancedBufferAttribute(aArtTarget, 4);
 
   instGeo.setAttribute('aLeafOrbit', new THREE.InstancedBufferAttribute(aLeafOrbit, 4));
   instGeo.setAttribute('aLeafProps', new THREE.InstancedBufferAttribute(aLeafProps, 4));
   instGeo.setAttribute('aLeafStyle', new THREE.InstancedBufferAttribute(aLeafStyle, 4));
   instGeo.setAttribute('aLeafPile', new THREE.InstancedBufferAttribute(aLeafPile, 4));
   instGeo.setAttribute('aLeafMeta', new THREE.InstancedBufferAttribute(aLeafMeta, 4));
+  instGeo.setAttribute('aArtTarget', attrArtTarget);
   instGeo.setAttribute('aLeafIdx', attrLeafIdx);
   instGeo.setAttribute('aColLight', attrColL);
   instGeo.setAttribute('aColMid', attrColM);
@@ -1396,6 +2085,18 @@ export function createKonoha(options = {}) {
       uLandSpill: { value: 0 },
       uDance: { value: 0 },
       uDancePhase: { value: 0 },
+      uArtBuild: { value: 0 },
+      uArtRelease: { value: 0 },
+      uArtAmt: { value: 0 },
+      uArtPhase: { value: 0 },
+      uArtDir: { value: new THREE.Vector2(0, 1) },
+      uArtCircleMode: { value: 0 },
+      uArtRingRot: { value: 0 },
+      uArtAnimType: { value: 0 },
+      uArtHoldTime: { value: 0 },
+      uArtHoldAmt: { value: 0 },
+      uBoost: { value: 0 },
+      uBoostSpinPhase: { value: 0 },
       uWakePts: { value: wakeLocal },
       uSunDir: { value: new THREE.Vector3(-10, 16, 8).normalize() },
       uCorePos: { value: new THREE.Vector3(0, 0.25, 0) },
@@ -1427,6 +2128,60 @@ export function createKonoha(options = {}) {
   leafShell.frustumCulled = false;
   leafShell.renderOrder = 5;
   group.add(leafShell);
+
+  // ---- Split x3 Micro-Leaf Layer for 2D Idle Art (1 parent leaf -> 3 crisp micro-leaves) ----
+  const artSubGeo = new THREE.InstancedBufferGeometry();
+  artSubGeo.index = baseLeafGeo.index;
+  artSubGeo.attributes.position = baseLeafGeo.attributes.position;
+  artSubGeo.attributes.normal = baseLeafGeo.attributes.normal;
+  artSubGeo.attributes.uv = baseLeafGeo.attributes.uv;
+
+  const aSubStart = new Float32Array(MAX_ART_SUB * 4);
+  const aSubTarget = new Float32Array(MAX_ART_SUB * 4);
+  const aSubStyle = new Float32Array(MAX_ART_SUB * 4);
+  const aSubProps = new Float32Array(MAX_ART_SUB * 4);
+  const aSubColL = new Float32Array(MAX_ART_SUB * 3);
+  const aSubColM = new Float32Array(MAX_ART_SUB * 3);
+  const aSubColS = new Float32Array(MAX_ART_SUB * 3);
+
+  const attrSubStart = new THREE.InstancedBufferAttribute(aSubStart, 4);
+  const attrSubTarget = new THREE.InstancedBufferAttribute(aSubTarget, 4);
+  const attrSubStyle = new THREE.InstancedBufferAttribute(aSubStyle, 4);
+  const attrSubProps = new THREE.InstancedBufferAttribute(aSubProps, 4);
+  const attrSubColL = new THREE.InstancedBufferAttribute(aSubColL, 3);
+  const attrSubColM = new THREE.InstancedBufferAttribute(aSubColM, 3);
+  const attrSubColS = new THREE.InstancedBufferAttribute(aSubColS, 3);
+
+  artSubGeo.setAttribute('aArtStart', attrSubStart);
+  artSubGeo.setAttribute('aArtTarget', attrSubTarget);
+  artSubGeo.setAttribute('aLeafStyle', attrSubStyle);
+  artSubGeo.setAttribute('aLeafProps', attrSubProps);
+  artSubGeo.setAttribute('aColLight', attrSubColL);
+  artSubGeo.setAttribute('aColMid', attrSubColM);
+  artSubGeo.setAttribute('aColShadow', attrSubColS);
+  artSubGeo.instanceCount = MAX_ART_SUB;
+
+  const artSubMat = new THREE.ShaderMaterial({
+    uniforms: leafMat.uniforms,
+    vertexShader: ART_LEAF_VERT,
+    fragmentShader: LEAF_SPIRIT_FRAG,
+    side: THREE.DoubleSide,
+    transparent: false,
+    alphaToCoverage: true,
+  });
+  const artSubDepthMat = new THREE.ShaderMaterial({
+    uniforms: leafMat.uniforms,
+    vertexShader: ART_LEAF_VERT,
+    fragmentShader: LEAF_DEPTH_FRAG,
+    side: THREE.DoubleSide,
+  });
+  const artSubShell = new THREE.Mesh(artSubGeo, artSubMat);
+  artSubShell.customDepthMaterial = artSubDepthMat;
+  artSubShell.castShadow = true;
+  artSubShell.frustumCulled = false;
+  artSubShell.visible = false;
+  artSubShell.renderOrder = 6;
+  group.add(artSubShell);
 
   // ---- Subtle Painterly Wind Wisps (4 procedural ribbons, 0 GC per frame) ----
   const vertsPerWisp = (WISP_SEGS + 1) * 2;
@@ -1483,6 +2238,100 @@ export function createKonoha(options = {}) {
   windWispsMesh.frustumCulled = false;
   windWispsMesh.renderOrder = 6;
   group.add(windWispsMesh);
+
+  // ---- Boost Slipstream Streaks & Soft Watercolor Vortex Rings ----
+  const vertsPerStreak = (BOOST_STREAK_SEGS + 1) * 2;
+  const totalStreakVerts = BOOST_STREAK_COUNT * vertsPerStreak;
+  const streakPosArr = new Float32Array(totalStreakVerts * 3);
+  const streakUvArr = new Float32Array(totalStreakVerts * 2);
+  const streakMetaArr = new Float32Array(totalStreakVerts * 2);
+  const streakIdxArr = [];
+
+  for (let r = 0; r < BOOST_STREAK_COUNT; r++) {
+    const baseV = r * vertsPerStreak;
+    const phase = (r * 0.29 + 0.07) % 1;
+    for (let i = 0; i <= BOOST_STREAK_SEGS; i++) {
+      const s = i / BOOST_STREAK_SEGS;
+      for (let side = 0; side < 2; side++) {
+        const vi = baseV + i * 2 + side;
+        streakUvArr[vi * 2 + 0] = s;
+        streakUvArr[vi * 2 + 1] = side === 0 ? -1 : 1;
+        streakMetaArr[vi * 2 + 0] = r;
+        streakMetaArr[vi * 2 + 1] = phase;
+      }
+      if (i < BOOST_STREAK_SEGS) {
+        const a = baseV + i * 2;
+        const b = a + 1;
+        const c = a + 2;
+        const d = a + 3;
+        streakIdxArr.push(a, c, b, b, c, d);
+      }
+    }
+  }
+  const streakGeo = new THREE.BufferGeometry();
+  const streakPosAttr = new THREE.BufferAttribute(streakPosArr, 3);
+  streakPosAttr.setUsage(THREE.DynamicDrawUsage);
+  streakGeo.setAttribute('position', streakPosAttr);
+  streakGeo.setAttribute('uv', new THREE.BufferAttribute(streakUvArr, 2));
+  streakGeo.setAttribute('aWispMeta', new THREE.BufferAttribute(streakMetaArr, 2));
+  streakGeo.setIndex(streakIdxArr);
+
+  const streakMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uEnergy: { value: 0 },
+      uNightMix: { value: 0 },
+      uColDay: { value: new THREE.Color('#f4fbe8') },
+      uColNight: { value: new THREE.Color('#a6f4df') },
+    },
+    vertexShader: WIND_WISP_VERT,
+    fragmentShader: WIND_WISP_FRAG,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const boostStreaksMesh = new THREE.Mesh(streakGeo, streakMat);
+  boostStreaksMesh.frustumCulled = false;
+  boostStreaksMesh.visible = false;
+  boostStreaksMesh.renderOrder = 6;
+  group.add(boostStreaksMesh);
+
+  const boostRingGeo = new THREE.RingGeometry(0.22, 0.58, 32, 1);
+  const boostRings = [];
+  let boostRingCursor = 0;
+  for (let i = 0; i < BOOST_RING_COUNT; i++) {
+    const rMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uAge: { value: 0 },
+        uSpin: { value: 0 },
+        uFade: { value: 1 },
+        uNightMix: { value: 0 },
+        uColDay: { value: new THREE.Color('#eef9dc') },
+        uColNight: { value: new THREE.Color('#9af0da') },
+      },
+      vertexShader: BOOST_RING_VERT,
+      fragmentShader: BOOST_RING_FRAG,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const rMesh = new THREE.Mesh(boostRingGeo, rMat);
+    rMesh.visible = false;
+    rMesh.frustumCulled = false;
+    rMesh.renderOrder = 6;
+    group.add(rMesh);
+    boostRings.push({
+      mesh: rMesh,
+      mat: rMat,
+      worldPos: new THREE.Vector3(),
+      vel: new THREE.Vector3(),
+      fwd: new THREE.Vector3(0, 0, 1),
+      age: 0,
+      dur: 0.85,
+      spin: 0,
+      active: false,
+    });
+  }
 
   // Low gravity-settled bell inner leaf-shadow bed (kept strictly inside leaf canopy)
   const pileShadowGeo = new THREE.SphereGeometry(0.32, 20, 10, 0, Math.PI * 2, 0, Math.PI * 0.5);
@@ -1665,6 +2514,39 @@ export function createKonoha(options = {}) {
   let moteBoost = 0;
   const sproutLean = new THREE.Vector2(0, 0);
 
+  // idle 2D leaf art state
+  let artState = 'idle'; // 'idle' | 'pending' | 'building' | 'holding' | 'releasing'
+  let artShape = 'smiley';
+  let artTimer = 0;
+  let artBuild = 0;
+  let artRelease = 0;
+  let artAmt = 0;
+  let artPhase = 0;
+  let artYaw = 0;
+  let artTargetDir = null;
+  let artCircleMode = 0; // 0 = sweep, 1 = clockwise train chase
+  let activeArtMicroCount = 0;
+  let artRingRot = 0;
+  let artRingSpinVel = 0;
+  let artRingSpinDir = 1;
+  let artRingSpinPlanned = false;
+  let artRingSpinStart = 0;
+  let artRingSpinEnd = 0;
+  let artHoldTime = 0;
+  let artHoldAmt = 0;
+  let artBuildDur = 3.2;
+  const lastCamPos = new THREE.Vector3(0, 2, 4);
+  const ART_HOLD_DUR = 5.5;
+  const ART_RELEASE_DUR = 1.45;
+
+  // shift + move > 3s boost vortex state
+  let smoothBoost = 0;
+  let boostSpinVel = 0;
+  let boostSpinPhase = 0;
+  let boostRingTimer = 0.08;
+  const _tailBackDir = new THREE.Vector3(0, 0, 1);
+  const _streakPts = Array.from({ length: BOOST_STREAK_SEGS + 1 }, () => new THREE.Vector3());
+
   function snapWakeToCore(hoverY) {
     _coreWorld.set(group.position.x, group.position.y + hoverY * worldScale, group.position.z);
     for (let k = 0; k < WAKE_COUNT; k++) {
@@ -1676,6 +2558,17 @@ export function createKonoha(options = {}) {
   }
 
   function sampleWakeLocal(t, out) {
+    if (t > 1) {
+      const tip = wakeLocal[WAKE_COUNT - 1];
+      const prev = wakeLocal[WAKE_COUNT - 2];
+      _tailBackDir.subVectors(tip, prev);
+      const len = _tailBackDir.length();
+      if (len > 1e-4) _tailBackDir.divideScalar(len);
+      else _tailBackDir.set(-smoothVx, 0, -smoothVz).normalize();
+      const extra = t - 1;
+      out.copy(tip).addScaledVector(_tailBackDir, extra);
+      return out;
+    }
     const f = Math.max(0, Math.min(1, t)) * (WAKE_COUNT - 1);
     const i0 = Math.min(WAKE_COUNT - 2, Math.floor(f));
     const frac = f - i0;
@@ -1786,15 +2679,16 @@ export function createKonoha(options = {}) {
     const camLocalY = cp ? (cp.y - group.position.y) * invWorldScale : 2;
     const camLocalZ = cp ? (cp.z - group.position.z) * invWorldScale : 4;
 
-    const baseHw = (0.022 + 0.018 * Math.min(1.2, e)) * (1 + glideAmt * 0.45);
+    const baseHw = (0.022 + 0.018 * Math.min(1.2, e)) * (1 + glideAmt * 0.45 + smoothBoost * 0.25);
     for (let r = 0; r < WISP_COUNT; r++) {
       const baseV = r * vertsPerWisp;
       const rAng0 = (r / WISP_COUNT) * Math.PI * 2;
       for (let i = 0; i <= WISP_SEGS; i++) {
         const s = i / WISP_SEGS;
-        sampleWakeLocal(s, _wispCenter);
-        const ang = rAng0 + clock * (1.35 + r * 0.18) - s * (1.8 + smoothSpdNorm * 2.2);
-        const rad = (0.19 + 0.14 * Math.sin(Math.PI * s) * (1 - 0.45 * s)) * massScale * (1 + glideAmt * 0.62);
+        const wakeSampleT = s * (1 + smoothBoost * 0.45 * massScale);
+        sampleWakeLocal(wakeSampleT, _wispCenter);
+        const ang = rAng0 + clock * (1.35 + r * 0.18) + boostSpinPhase * 0.85 - s * (1.8 + smoothSpdNorm * 2.2 + smoothBoost * 2.4);
+        const rad = (0.19 + 0.14 * Math.sin(Math.PI * s) * (1 - 0.45 * s)) * massScale * (1 + glideAmt * 0.62) * (1 - smoothBoost * 0.10);
         let px = _wispCenter.x + Math.cos(ang) * rad;
         let py = _wispCenter.y + 0.12 * massScale * (1 - s * 0.7) + Math.sin(ang * 1.5 + s * 3.0) * 0.08 * massScale;
         let pz = _wispCenter.z + Math.sin(ang) * rad;
@@ -1840,6 +2734,110 @@ export function createKonoha(options = {}) {
     wispPosAttr.needsUpdate = true;
   }
 
+  function updateBoostWindVfx(dt, ctx, massScale) {
+    const boostFade = smoothBoost * (1 - idlePile) * config.windWisps;
+    boostStreaksMesh.visible = boostFade > 0.015 && assembleProg > 0.7;
+    streakMat.uniforms.uTime.value = clock * 1.95;
+    streakMat.uniforms.uEnergy.value = boostFade * 1.85;
+    streakMat.uniforms.uNightMix.value = ctx.nightMix;
+
+    if (boostStreaksMesh.visible) {
+      const cp = ctx.camPos;
+      const camLocalX = cp ? (cp.x - group.position.x) * invWorldScale : 0;
+      const camLocalY = cp ? (cp.y - group.position.y) * invWorldScale : 2;
+      const camLocalZ = cp ? (cp.z - group.position.z) * invWorldScale : 4;
+      const baseHw = (0.018 + 0.022 * smoothBoost) * massScale;
+
+      for (let r = 0; r < BOOST_STREAK_COUNT; r++) {
+        const baseV = r * vertsPerStreak;
+        const rAng0 = (r / BOOST_STREAK_COUNT) * Math.PI * 2;
+        const tStart = 0.22 + (r % 2) * 0.12;
+        const tSpan = 1.25 + 0.78 * smoothBoost * massScale;
+        for (let i = 0; i <= BOOST_STREAK_SEGS; i++) {
+          const s = i / BOOST_STREAK_SEGS;
+          sampleWakeLocal(tStart + s * tSpan, _wispCenter);
+          const ang = rAng0 + boostSpinPhase * 1.15 - s * (2.6 + smoothBoost * 2.2);
+          const rad = (0.13 + 0.15 * Math.sin(Math.PI * Math.min(1, s * 0.9)) + 0.06 * s) * massScale;
+          const px = _wispCenter.x + Math.cos(ang) * rad;
+          const py = Math.max(0.03, _wispCenter.y + 0.06 * massScale * (1 - s * 0.5) + Math.sin(ang) * rad * 0.78);
+          const pz = _wispCenter.z + Math.sin(ang) * rad;
+          _streakPts[i].set(px, py, pz);
+        }
+        for (let i = 0; i <= BOOST_STREAK_SEGS; i++) {
+          const s = i / BOOST_STREAK_SEGS;
+          const pPrev = _streakPts[Math.max(0, i - 1)];
+          const pCur = _streakPts[i];
+          const pNext = _streakPts[Math.min(BOOST_STREAK_SEGS, i + 1)];
+          _wispTan.subVectors(pNext, pPrev);
+          if (_wispTan.lengthSq() < 1e-6) _wispTan.set(0, 1, 0);
+          else _wispTan.normalize();
+
+          _wispToCam.set(camLocalX - pCur.x, camLocalY - pCur.y, camLocalZ - pCur.z);
+          _wispSide.crossVectors(_wispTan, _wispToCam);
+          if (_wispSide.lengthSq() < 1e-6) _wispSide.set(1, 0, 0);
+          else _wispSide.normalize();
+
+          const hw = Math.sin(Math.PI * s) * baseHw;
+          const idx0 = (baseV + i * 2) * 3;
+          const idx1 = idx0 + 3;
+          streakPosArr[idx0 + 0] = pCur.x - _wispSide.x * hw;
+          streakPosArr[idx0 + 1] = pCur.y - _wispSide.y * hw;
+          streakPosArr[idx0 + 2] = pCur.z - _wispSide.z * hw;
+          streakPosArr[idx1 + 0] = pCur.x + _wispSide.x * hw;
+          streakPosArr[idx1 + 1] = pCur.y + _wispSide.y * hw;
+          streakPosArr[idx1 + 2] = pCur.z + _wispSide.z * hw;
+        }
+      }
+      streakPosAttr.needsUpdate = true;
+    }
+
+    // Drifting soft watercolor vortex rings behind Konoha
+    if (smoothBoost > 0.25 && idlePile < 0.18 && assembleProg > 0.8 && config.windWisps > 0.05) {
+      boostRingTimer -= dt * (0.85 + smoothBoost * 0.45);
+      if (boostRingTimer <= 0) {
+        boostRingTimer = 0.36;
+        const ring = boostRings[boostRingCursor];
+        boostRingCursor = (boostRingCursor + 1) % BOOST_RING_COUNT;
+        sampleWakeLocal(0.68, _wispCenter);
+        ring.active = true;
+        ring.age = 0;
+        ring.dur = 0.90;
+        ring.spin = boostSpinPhase;
+        ring.fwd.set(smoothVx, 0, smoothVz).normalize();
+        ring.worldPos.set(
+          group.position.x + _wispCenter.x * worldScale,
+          group.position.y + _wispCenter.y * worldScale,
+          group.position.z + _wispCenter.z * worldScale,
+        );
+        ring.vel.set(-ring.fwd.x * 1.45 * worldScale, 0.09 * worldScale, -ring.fwd.z * 1.45 * worldScale);
+        ring.mesh.visible = true;
+      }
+    } else {
+      boostRingTimer = Math.min(boostRingTimer, 0.10);
+    }
+
+    for (let i = 0; i < BOOST_RING_COUNT; i++) {
+      const ring = boostRings[i];
+      if (!ring.active) continue;
+      ring.age += dt;
+      if (ring.age >= ring.dur) {
+        ring.active = false;
+        ring.mesh.visible = false;
+        continue;
+      }
+      ring.worldPos.addScaledVector(ring.vel, dt);
+      ring.spin += dt * 4.8;
+      ring.mesh.position.copy(ring.worldPos).sub(group.position).multiplyScalar(invWorldScale);
+      ring.mesh.quaternion.setFromUnitVectors(_axZ, ring.fwd);
+      const tAge = ring.age / ring.dur;
+      ring.mesh.scale.setScalar((0.46 + tAge * 0.90) * massScale);
+      ring.mat.uniforms.uAge.value = tAge;
+      ring.mat.uniforms.uSpin.value = -ring.spin;
+      ring.mat.uniforms.uFade.value = Math.min(1, config.windWisps) * (1 - idlePile * 0.8);
+      ring.mat.uniforms.uNightMix.value = ctx.nightMix;
+    }
+  }
+
   function setAllLeafColors(lightHex, midHex, shadowHex) {
     cL.set(lightHex);
     cM.set(midHex);
@@ -1881,6 +2879,179 @@ export function createKonoha(options = {}) {
     setAllLeafColors(config.leafLight, config.leafMid, config.leafShadow);
   }
 
+  function assignIdleArtLeaves(shapeName = 'smiley') {
+    const gen = IDLE_ART_SHAPES[shapeName] || IDLE_ART_SHAPES.smiley;
+    const pts = gen();
+    aArtTarget.fill(0);
+    aSubTarget.fill(0);
+    activeArtMicroCount = 0;
+    const nActive = activeOrder.length;
+    if (nActive < 8 || pts.length === 0) {
+      attrArtTarget.needsUpdate = true;
+      attrSubTarget.needsUpdate = true;
+      return;
+    }
+    const maxParents = Math.max(8, Math.floor(activeOrder.length * 0.55));
+    const maxMicro = Math.min(MAX_ART_SUB, maxParents * 3);
+    const microTake = Math.min(pts.length, maxMicro);
+    let chosenPts = pts;
+    if (microTake < pts.length) {
+      chosenPts = [];
+      for (let k = 0; k < microTake; k++) {
+        const idx = Math.min(pts.length - 1, Math.floor((k / microTake) * pts.length));
+        chosenPts.push(pts[idx]);
+      }
+    }
+    const parentCount = Math.ceil(chosenPts.length / 3);
+    // Prefer top/outer layer active leaves & newer FIFO leaves so the mound below stays intact
+    const candidates = activeOrder.map((slot, pos) => ({
+      slot,
+      score:
+        aLeafPile[slot * 4 + 2] * 0.65 +
+        (pos / Math.max(1, nActive - 1)) * 0.55 +
+        (1 - aLeafPile[slot * 4 + 0]) * 0.15,
+    }));
+    candidates.sort((a, b) => b.score - a.score);
+    const picked = candidates.slice(0, parentCount);
+    picked.sort((a, b) => aLeafPile[a.slot * 4 + 1] - aLeafPile[b.slot * 4 + 1]);
+
+    for (let p = 0; p < picked.length; p++) {
+      const slot = picked[p].slot;
+      const i4 = slot * 4;
+      const i3 = slot * 3;
+      const firstChildIdx = p * 3;
+      const firstPt = chosenPts[firstChildIdx];
+      aArtTarget[i4 + 0] = firstPt.x;
+      aArtTarget[i4 + 1] = firstPt.y;
+      aArtTarget[i4 + 2] = firstPt.order;
+      aArtTarget[i4 + 3] = 1.0;
+
+      // Exact resting mound position of parent slot (at massScale = 1)
+      const pr = aLeafPile[i4 + 0];
+      const pa = aLeafPile[i4 + 1];
+      const layerDepth = aLeafPile[i4 + 2];
+      const lobe = 1.0 + 0.11 * Math.sin(pa * 3.0 + 0.7) + 0.07 * Math.cos(pa * 5.0 - 1.2) + 0.04 * Math.sin(pa * 2.0 + 2.1);
+      const rBase = (0.02 + Math.pow(pr, 0.92) * 0.50 * lobe) * THREE.MathUtils.lerp(0.84, 1.02, layerDepth);
+      const moundH = config.pileHeight * 0.84 * (0.94 + 0.10 * lobe);
+      const cBell = Math.cos(1.5707963 * Math.min(1, Math.max(0, pr)));
+      const ySurf = 0.015 + cBell * cBell * moundH;
+      const pileY = Math.max(0.015, THREE.MathUtils.lerp(0.015, ySurf, THREE.MathUtils.lerp(0.30, 1.0, layerDepth)));
+      const sx = Math.cos(pa) * rBase;
+      const sz = Math.sin(pa) * rBase;
+
+      for (let sub = 0; sub < 3; sub++) {
+        const cIdx = firstChildIdx + sub;
+        if (cIdx >= chosenPts.length) break;
+        const pt = chosenPts[cIdx];
+        const c4 = cIdx * 4;
+        const c3 = cIdx * 3;
+
+        aSubStart[c4 + 0] = sx;
+        aSubStart[c4 + 1] = pileY;
+        aSubStart[c4 + 2] = sz;
+        aSubStart[c4 + 3] = sub;
+
+        aSubTarget[c4 + 0] = pt.x;
+        aSubTarget[c4 + 1] = pt.y;
+        aSubTarget[c4 + 2] = pt.order;
+        aSubTarget[c4 + 3] = pt.part + 1.0;
+
+        aSubStyle[c4 + 0] = (aLeafStyle[i4 + 0] + sub * 2) % LEAF_TILE_COUNT;
+        aSubStyle[c4 + 1] = pt.anim || 0;
+        aSubStyle[c4 + 2] = aLeafStyle[i4 + 2];
+        aSubStyle[c4 + 3] = aLeafStyle[i4 + 3];
+
+        aSubProps[c4 + 0] = aLeafProps[i4 + 0] * (0.94 + sub * 0.06);
+        aSubProps[c4 + 1] = (aLeafOrbit[i4 + 3] + sub * 0.31) % 1.0;
+        aSubProps[c4 + 2] = pt.px || 0;
+        aSubProps[c4 + 3] = pt.py || 0;
+
+        aSubColL[c3 + 0] = aColLight[i3 + 0]; aSubColL[c3 + 1] = aColLight[i3 + 1]; aSubColL[c3 + 2] = aColLight[i3 + 2];
+        aSubColM[c3 + 0] = aColMid[i3 + 0]; aSubColM[c3 + 1] = aColMid[i3 + 1]; aSubColM[c3 + 2] = aColMid[i3 + 2];
+        aSubColS[c3 + 0] = aColShadow[i3 + 0]; aSubColS[c3 + 1] = aColShadow[i3 + 1]; aSubColS[c3 + 2] = aColShadow[i3 + 2];
+      }
+    }
+    activeArtMicroCount = chosenPts.length;
+    attrArtTarget.needsUpdate = true;
+    attrSubStart.needsUpdate = true;
+    attrSubTarget.needsUpdate = true;
+    attrSubStyle.needsUpdate = true;
+    attrSubProps.needsUpdate = true;
+    attrSubColL.needsUpdate = true;
+    attrSubColM.needsUpdate = true;
+    attrSubColS.needsUpdate = true;
+  }
+
+  function startIdleArtNow(camPosRef) {
+    assignIdleArtLeaves(artShape);
+    if (artTargetDir && (artShape === 'arrow_right' || artShape === 'arrow_left')) {
+      const tx = artTargetDir.x;
+      const tz = artTargetDir.z;
+      artYaw = artShape === 'arrow_right' ? Math.atan2(-tz, tx) : Math.atan2(tz, -tx);
+    } else {
+      const cp = camPosRef || lastCamPos;
+      const dx = cp.x - group.position.x;
+      const dz = cp.z - group.position.z;
+      if (dx * dx + dz * dz > 1e-4) {
+        artYaw = Math.atan2(dx, dz);
+      }
+    }
+    artState = 'building';
+    artTimer = 0;
+    artBuild = 0;
+    artRelease = 0;
+    artRingRot = 0;
+    artRingSpinVel = 0;
+    artHoldTime = 0;
+    artHoldAmt = 0;
+    moteBoost = Math.max(moteBoost, 0.55);
+  }
+
+  function triggerIdleArt(shapeName = 'random', opts = null) {
+    if (!shapeName || shapeName === 'random' || !IDLE_ART_SHAPES[shapeName]) {
+      artShape = IDLE_FACE_KEYS[Math.floor(Math.random() * IDLE_FACE_KEYS.length)];
+    } else {
+      artShape = shapeName;
+    }
+    artTargetDir = null;
+    if (opts && opts.targetDir) {
+      const dl = Math.hypot(opts.targetDir.x, opts.targetDir.z);
+      if (dl > 1e-4) artTargetDir = { x: opts.targetDir.x / dl, z: opts.targetDir.z / dl };
+    } else if (opts && opts.targetWorldPos) {
+      const dx = opts.targetWorldPos.x - group.position.x;
+      const dz = opts.targetWorldPos.z - group.position.z;
+      const dl = Math.hypot(dx, dz);
+      if (dl > 1e-4) artTargetDir = { x: dx / dl, z: dz / dl };
+    }
+    const modeOpt = opts && opts.circleMode;
+    artCircleMode = NON_CIRCULAR_SHAPES.has(artShape)
+      ? 0
+      : (modeOpt === 'train' ? 1 : modeOpt === 'sweep' ? 0 : (Math.random() < 0.5 ? 1 : 0));
+    artBuildDur = artCircleMode === 1 ? 3.6 : 3.2;
+    if (NON_SPIN_SHAPES.has(artShape)) {
+      artRingSpinPlanned = false;
+    } else if (opts && typeof opts.forceRingSpin === 'boolean') {
+      artRingSpinPlanned = opts.forceRingSpin;
+    } else {
+      artRingSpinPlanned = Math.random() < 0.65;
+    }
+    artRingSpinDir = Math.random() < 0.75 ? 1 : -1;
+    artRingSpinStart = 0.65 + Math.random() * 0.9;
+    artRingSpinEnd = Math.min(ART_HOLD_DUR - 0.75, artRingSpinStart + 2.2 + Math.random() * 1.4);
+    artRingRot = 0;
+    artRingSpinVel = 0;
+
+    sproutLeft = 0;
+    danceTarget = 0;
+    danceLeft = 0;
+    if (idlePile > 0.86 && assembleProg > 0.90) {
+      startIdleArtNow(lastCamPos);
+    } else {
+      artState = 'pending';
+      forcePile = true;
+    }
+  }
+
   function triggerAssemble() {
     assembleProg = 0;
     assembleTime = 0;
@@ -1892,16 +3063,31 @@ export function createKonoha(options = {}) {
     danceLeft = ASSEMBLE_DUR + 1.05;
     moteBoost = 1;
     sproutLeft = 0;
+    artState = 'idle';
+    artAmt = 0;
+    artBuild = 0;
+    artRelease = 0;
+    artHoldTime = 0;
+    artHoldAmt = 0;
   }
 
   function setForcePile(v, snap = false) {
     forcePile = !!v;
+    if (!forcePile && artState === 'pending') artState = 'idle';
     if (snap) {
       assembleToPile = false;
       danceTarget = 0;
       danceAmt = 0;
       danceLeft = 0;
       idlePile = forcePile ? 1 : 0;
+      if (!forcePile) {
+        artState = 'idle';
+        artAmt = 0;
+        artBuild = 0;
+        artRelease = 0;
+        artHoldTime = 0;
+        artHoldAmt = 0;
+      }
     }
   }
 
@@ -1917,11 +3103,13 @@ export function createKonoha(options = {}) {
     danceTarget = 1;
     danceLeft = 3.4;
     moteBoost = 1;
+    artState = 'idle';
   }
 
   function triggerSprout() {
     sproutLeft = 7 + Math.random() * 3;
     moteBoost = Math.max(moteBoost, 0.6);
+    artState = 'idle';
   }
 
   function sampleLeafScale(boost = 1) {
@@ -2072,7 +3260,12 @@ export function createKonoha(options = {}) {
     triggerGust,
     triggerDance,
     triggerSprout,
+    triggerIdleArt,
+    idleArtShapes: IDLE_ART_KEYS,
     resetConfig,
+    getIdleArtShape() {
+      return artShape;
+    },
     getHoverHeight() {
       return Math.max(0, hoverSpring.x);
     },
@@ -2084,6 +3277,30 @@ export function createKonoha(options = {}) {
     },
     getDanceAmt() {
       return danceAmt;
+    },
+    getIdleArtState() {
+      return artState;
+    },
+    getIdleArtBuild() {
+      return artBuild;
+    },
+    getIdleArtAmt() {
+      return artAmt;
+    },
+    getIdleArtCircleMode() {
+      return artCircleMode === 1 ? 'train' : 'sweep';
+    },
+    getIdleArtRingRot() {
+      return artRingRot;
+    },
+    getIdleArtMicroCount() {
+      return activeArtMicroCount;
+    },
+    getBoostSpinPhase() {
+      return boostSpinPhase;
+    },
+    getBoostSpinVel() {
+      return boostSpinVel;
     },
     getWakeLength() {
       let len = 0;
@@ -2139,12 +3356,33 @@ export function createKonoha(options = {}) {
     group,
     update(dt, ctx) {
       clock += dt;
+      if (ctx.camPos) lastCamPos.copy(ctx.camPos);
       const walkRef = ctx.walkSpeed ?? 3.4;
       const runRef = ctx.runSpeed ?? 5.6;
       const rawSpdNorm = Math.min(1, ctx.speed / Math.max(0.1, walkRef));
       const rawSprint = Math.max(0, Math.min(1, (ctx.speed - walkRef * 0.88) / Math.max(0.1, runRef - walkRef * 0.88)));
       const mass = ctx.resource ?? 1;
       const playful = Math.max(0.05, config.playfulness);
+
+      const targetBoost = Math.max(0, Math.min(1, ctx.sprintBoost ?? 0));
+      const boostEase = targetBoost > smoothBoost ? 2.2 : 1.7;
+      smoothBoost += (targetBoost - smoothBoost) * (1 - Math.exp(-dt * boostEase));
+      if (targetBoost === 0 && smoothBoost < 0.001) smoothBoost = 0;
+
+      // Inertial clockwise spin velocity: eases up smoothly from rest and coasts down gently via air drag
+      const boostS = smoothBoost * smoothBoost * (3 - 2 * smoothBoost);
+      const targetSpinVel = boostS * 3.8;
+      if (targetSpinVel > boostSpinVel) {
+        const accelRate = 1.45 + 1.35 * (boostSpinVel / 3.8);
+        boostSpinVel = Math.min(targetSpinVel, boostSpinVel + accelRate * dt);
+      } else {
+        boostSpinVel += (targetSpinVel - boostSpinVel) * (1 - Math.exp(-dt * 1.7));
+        if (targetSpinVel === 0 && boostSpinVel < 0.004) boostSpinVel = 0;
+      }
+      boostSpinPhase += boostSpinVel * dt;
+      if (idlePile > 0.99 && boostSpinVel === 0) {
+        boostSpinPhase %= Math.PI * 2;
+      }
 
       if (assembleProg < 1) {
         assembleTime += dt;
@@ -2219,12 +3457,13 @@ export function createKonoha(options = {}) {
 
       const moveBlend = Math.min(1, smoothSpdNorm * 2.2);
       const runHoverBoost = 1.0 + smoothSprint * 0.28;
+      const boostHeightMul = 1.0 + smoothBoost * 0.15;
       const hoverBob = Math.sin(clock * 2.2) * 0.032 + Math.sin(clock * 3.9 + 1.1) * 0.015;
       const idlePhase1Target = config.hoverHeight * 0.42 + Math.sin(clock * 1.45) * 0.024;
-      const movingHoverTarget = config.hoverHeight * runHoverBoost + hoverBob;
+      const movingHoverTarget = config.hoverHeight * runHoverBoost * boostHeightMul + hoverBob;
       let hoverTarget = THREE.MathUtils.lerp(idlePhase1Target, movingHoverTarget, moveBlend);
       if (wantPile || assembleToPile) hoverTarget = 0;
-      else if (ctx.isJumping) hoverTarget = Math.max(hoverTarget, config.hoverHeight * 0.75);
+      else if (ctx.isJumping) hoverTarget = Math.max(hoverTarget, config.hoverHeight * 0.75 * boostHeightMul);
       hoverTarget *= 1 - idlePile;
 
       springStep(hoverSpring, hoverTarget, 34, 8.2, dt);
@@ -2238,9 +3477,10 @@ export function createKonoha(options = {}) {
       // ---- Idle surprises: after a while resting, Konoha does something unexpected ----
       if (idlePile > 0.92) {
         idleClock += dt;
-        if (idleClock >= nextIdleEvent && danceTarget === 0 && sproutLeft <= 0) {
+        if (idleClock >= nextIdleEvent && danceTarget === 0 && sproutLeft <= 0 && artState === 'idle' && artAmt < 0.05) {
           const r = Math.random();
-          if (r < 0.58) triggerSprout();
+          if (r < 0.42 && activeOrder.length >= 36) triggerIdleArt('random');
+          else if (r < 0.75) triggerSprout();
           else triggerDance();
           nextIdleEvent = idleClock + (9 + Math.random() * 8) / playful;
         }
@@ -2248,6 +3488,71 @@ export function createKonoha(options = {}) {
         idleClock = 0;
         nextIdleEvent = (4.5 + Math.random() * 3.5) / playful;
       }
+
+      // ---- Idle 2D Cute Leaf Art State Machine ----
+      if (ctx.speed > 0.25 || ctx.isJumping || danceTarget > 0.05 || sproutLeft > 0.05 || assembleToPile) {
+        if (artState !== 'idle') artState = 'idle';
+      }
+      if (artState === 'pending' && idlePile > 0.88 && assembleProg > 0.92) {
+        startIdleArtNow(ctx.camPos);
+      }
+      if (artState === 'building') {
+        artTimer += dt;
+        artBuild = Math.min(1, artTimer / artBuildDur);
+        artAmt += (1 - artAmt) * Math.min(1, dt * 8.0);
+        artHoldTime = 0;
+        artHoldAmt = Math.max(0, (artBuild - 0.88) / 0.12) * 0.35;
+        if (artTimer >= artBuildDur) {
+          artState = 'holding';
+          artTimer = 0;
+          artBuild = 1;
+        }
+      } else if (artState === 'holding') {
+        artTimer += dt;
+        artHoldTime += dt;
+        artHoldAmt = Math.min(1, artHoldAmt + dt * 3.2);
+        artAmt += (1 - artAmt) * Math.min(1, dt * 6.0);
+        const wantRingSpin = artRingSpinPlanned && artTimer >= artRingSpinStart && artTimer <= artRingSpinEnd;
+        const targetRingVel = wantRingSpin ? artRingSpinDir * 1.65 : 0;
+        artRingSpinVel += (targetRingVel - artRingSpinVel) * (1 - Math.exp(-dt * 2.2));
+        if (targetRingVel === 0 && Math.abs(artRingSpinVel) < 0.004) artRingSpinVel = 0;
+        artRingRot += artRingSpinVel * dt;
+        if (artTimer >= ART_HOLD_DUR) {
+          artState = 'releasing';
+          artTimer = 0;
+          artRelease = 0;
+        }
+      } else if (artState === 'releasing') {
+        artTimer += dt;
+        artRelease = Math.min(1, artTimer / ART_RELEASE_DUR);
+        artHoldAmt = Math.max(0, artHoldAmt - dt * 3.5);
+        artRingSpinVel *= Math.exp(-dt * 3.0);
+        artRingRot += artRingSpinVel * dt;
+        if (artTimer >= ART_RELEASE_DUR) {
+          artState = 'idle';
+          artAmt = 0;
+          artBuild = 0;
+          artRelease = 0;
+          artRingRot = 0;
+          artRingSpinVel = 0;
+          artHoldTime = 0;
+          artHoldAmt = 0;
+        }
+      } else if (artState === 'idle') {
+        artAmt = Math.max(0, artAmt - dt * 3.8);
+        artHoldAmt = Math.max(0, artHoldAmt - dt * 3.5);
+        artRingSpinVel *= Math.exp(-dt * 3.5);
+        artRingRot += artRingSpinVel * dt;
+        if (artAmt <= 0.001) {
+          artBuild = 0;
+          artRelease = 0;
+          artRingRot = 0;
+          artRingSpinVel = 0;
+          artHoldTime = 0;
+          artHoldAmt = 0;
+        }
+      }
+      artPhase += dt;
 
       if (danceLeft > 0) {
         danceLeft -= dt;
@@ -2314,8 +3619,9 @@ export function createKonoha(options = {}) {
 
       updateWake(dt, ctx, hoverY, massScale, glideOpen);
 
-      const aeroEnergy = Math.min(1.30, smoothSpdNorm * 0.85 + glideOpen * 0.85 + gustEnv * 0.50 + danceAmt * 0.95 + (ctx.isJumping ? 0.30 : 0) + landSpill * 0.20);
+      const aeroEnergy = Math.min(1.55, smoothSpdNorm * 0.85 + smoothBoost * 0.55 + glideOpen * 0.85 + gustEnv * 0.50 + danceAmt * 0.95 + (ctx.isJumping ? 0.30 : 0) + landSpill * 0.20);
       updateWindWisps(ctx, hoverY, massScale, glideOpen, aeroEnergy);
+      updateBoostWindVfx(dt, ctx, massScale);
 
       const lu = leafMat.uniforms;
       lu.uSwirlPhase.value = swirlPhase;
@@ -2343,6 +3649,19 @@ export function createKonoha(options = {}) {
       lu.uLandSpill.value = landSpill;
       lu.uDance.value = danceAmt;
       lu.uDancePhase.value = dancePhase;
+      lu.uArtBuild.value = artBuild;
+      lu.uArtRelease.value = artRelease;
+      lu.uArtAmt.value = artAmt;
+      lu.uArtPhase.value = artPhase;
+      lu.uArtDir.value.set(Math.sin(artYaw), Math.cos(artYaw));
+      lu.uArtCircleMode.value = artCircleMode;
+      lu.uArtRingRot.value = artRingRot;
+      lu.uArtAnimType.value = IDLE_ART_ANIM_TYPE[artShape] || 0;
+      lu.uArtHoldTime.value = artHoldTime;
+      lu.uArtHoldAmt.value = artHoldAmt;
+      lu.uBoost.value = smoothBoost;
+      artSubShell.visible = artAmt > 0.001 && activeArtMicroCount > 0;
+      lu.uBoostSpinPhase.value = boostSpinPhase;
       lu.uNightMix.value = ctx.nightMix;
       lu.uVariance.value = config.leafVariance;
       lu.uGlow.value = config.glow;
@@ -2458,7 +3777,8 @@ export function createKonoha(options = {}) {
       shedTimer -= dt;
       const allowShed = ctx.allowShed !== undefined ? !!ctx.allowShed : !ctx.nearTree;
       if (assembleProg > 0.75 && (rawSpdNorm > 0.14 || ctx.isGliding) && mass > minMass + 0.001 && allowShed && shedTimer <= 0) {
-        const rate = Math.max(0.2, config.shedRate);
+        const boostShedMul = 1.0 + 0.10 * smoothBoost;
+        const rate = Math.max(0.2, config.shedRate) * boostShedMul;
         shedTimer = ((ctx.isRunning ? 0.095 : ctx.isGliding ? 0.13 : 0.17) / rate) * (0.55 + Math.random() * 0.95);
         const backX = -smoothVx;
         const backZ = -smoothVz;
@@ -2466,13 +3786,14 @@ export function createKonoha(options = {}) {
         const spawnX = THREE.MathUtils.lerp(group.position.x + backX * 0.22, wakeTail.x, 0.45) + (Math.random() - 0.5) * 0.30;
         const spawnY = Math.max(0.18, hoverY + ctx.jumpHeight + Math.random() * 0.36);
         const spawnZ = THREE.MathUtils.lerp(group.position.z + backZ * 0.22, wakeTail.z, 0.45) + (Math.random() - 0.5) * 0.30;
+        const boostKick = 1.0 + smoothBoost * 0.35;
         ctx.trails.spawnLeaf(
           spawnX,
           spawnY,
           spawnZ,
-          (ctx.velX ?? 0) * 0.22 + backX * 0.45 + (Math.random() - 0.5) * 0.38,
+          (ctx.velX ?? 0) * 0.22 + backX * 0.45 * boostKick + (Math.random() - 0.5) * 0.38,
           0.22 + Math.random() * 0.40,
-          (ctx.velZ ?? 0) * 0.22 + backZ * 0.45 + (Math.random() - 0.5) * 0.38,
+          (ctx.velZ ?? 0) * 0.22 + backZ * 0.45 * boostKick + (Math.random() - 0.5) * 0.38,
           shedColorHex(),
           sampleLeafScale(0.95),
         );
@@ -2533,6 +3854,15 @@ export function createKonoha(options = {}) {
     reset() {
       triggerAssemble();
       smoothSprint = 0;
+      smoothBoost = 0;
+      boostSpinVel = 0;
+      boostSpinPhase = 0;
+      artState = 'idle';
+      artAmt = 0;
+      artBuild = 0;
+      artRelease = 0;
+      artRingRot = 0;
+      artRingSpinVel = 0;
       jumpDiveAmt = 0;
       hoverSpring.x = config.hoverHeight * 0.45;
       hoverSpring.v = 0;
@@ -2558,6 +3888,14 @@ export function createKonoha(options = {}) {
       idlePile = 0;
       forcePile = false;
       smoothSprint = 0;
+      smoothBoost = 0;
+      boostSpinVel = 0;
+      artState = 'idle';
+      artAmt = 0;
+      artBuild = 0;
+      artRelease = 0;
+      artRingRot = 0;
+      artRingSpinVel = 0;
       jumpDiveAmt = 0;
       hoverSpring.x = config.hoverHeight * 0.55;
       hoverSpring.v = 0;
@@ -2568,9 +3906,16 @@ export function createKonoha(options = {}) {
       instGeo.dispose();
       leafMat.dispose();
       leafDepthMat.dispose();
+      artSubGeo.dispose();
+      artSubMat.dispose();
+      artSubDepthMat.dispose();
       leafTex.dispose();
       wispGeo.dispose();
       wispMat.dispose();
+      streakGeo.dispose();
+      streakMat.dispose();
+      boostRingGeo.dispose();
+      for (const r of boostRings) r.mat.dispose();
       pileShadowGeo.dispose();
       pileShadowMat.dispose();
       stemGeo.dispose();

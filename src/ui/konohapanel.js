@@ -10,13 +10,7 @@ const CSS = `
   pointer-events: auto; user-select: none;
 }
 #pt-konoha-pill {
-  display: inline-flex; align-items: center; gap: 6px;
-  padding: 5px 11px; border-radius: 999px;
-  background: rgba(16, 25, 20, 0.86); color: #c8f3b2;
-  border: 1px solid rgba(154, 214, 140, 0.5);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.38);
-  cursor: pointer; font: inherit; font-weight: 700;
-  backdrop-filter: blur(6px);
+  display: none !important;
 }
 #pt-konoha-pill:hover { background: rgba(28, 44, 34, 0.96); }
 #pt-konoha-panel {
@@ -109,7 +103,7 @@ const SLIDER_SPECS = [
   { key: 'glow', label: 'Đèn đom đóm & đêm', min: 0.0, max: 2.0, step: 0.05, fmt: (v) => v.toFixed(2) },
 ];
 
-export function createKonohaPanel({ traveller, fpControl, settingsStore }) {
+export function createKonohaPanel({ traveller, fpControl, settingsStore, canOpenDev }) {
   const konoha = traveller && traveller.konoha;
   if (!konoha) {
     return { open: () => false, setOpen: () => {}, update: () => {}, dispose: () => {} };
@@ -324,6 +318,7 @@ export function createKonohaPanel({ traveller, fpControl, settingsStore }) {
   const onKeyDown = (e) => {
     if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.code === 'F3') {
+      if (typeof canOpenDev === 'function' && !canOpenDev() && !open) return;
       e.preventDefault();
       e.stopPropagation();
       setOpen(!open);

@@ -231,10 +231,14 @@ const player = {
   landImpact: 0,
   idleTime: 0,
   leaves: 1.0,
+  sprintCharge: 0,
+  sprintBoost: 0,
+  currentMaxSpeed: 3.4,
 };
 
 let autoGlideLeft = 0;
 let simMove = null; // { vx, vz, running } optional programmatic movement for testing
+const simOrbit = { active: false, running: true, radius: 6.2 };
 let smoothCamHoverY = 0;
 
 let nightMode = false;
@@ -266,7 +270,13 @@ document.getElementById('p-desc').textContent = konoha.description;
 
 const resBarEl = document.getElementById('res-bar');
 const resPctEl = document.getElementById('res-pct');
+const boostBarEl = document.getElementById('boost-bar');
+const boostPctEl = document.getElementById('boost-pct');
+const btnBoostSim = document.getElementById('btn-boost-sim');
 const statusHintEl = document.getElementById('status-hint');
+
+let selectedExpr = 'random';
+let selectedCircleMode = 'random';
 
 const leafPaletteSelect = document.getElementById('leaf-palette-select');
 for (const key of PALETTE_KEYS) {
@@ -402,6 +412,40 @@ document.getElementById('btn-gust').addEventListener('click', () => { konoha.tri
 document.getElementById('btn-jump-glide').addEventListener('click', () => { startJump(1.35); });
 document.getElementById('btn-dance').addEventListener('click', () => { konoha.triggerDance(); });
 document.getElementById('btn-sprout').addEventListener('click', () => { konoha.setForcePile(true); konoha.triggerSprout(); });
+function triggerQuickIdleArt(shape = selectedExpr, opts = null) {
+  simOrbit.active = false;
+  btnBoostSim.classList.remove('active');
+  konoha.setForcePile(true);
+  konoha.triggerIdleArt(shape, opts || { circleMode: selectedCircleMode });
+}
+document.querySelectorAll('[data-circle-mode]').forEach((b) => {
+  b.addEventListener('click', () => {
+    selectedCircleMode = b.dataset.circleMode || 'random';
+    document.querySelectorAll('[data-circle-mode]').forEach((x) => x.classList.toggle('active', x === b));
+  });
+});
+document.querySelectorAll('[data-expr]').forEach((b) => {
+  b.addEventListener('click', () => {
+    selectedExpr = b.dataset.expr || 'random';
+    document.querySelectorAll('[data-expr]').forEach((x) => x.classList.toggle('active', x === b));
+    triggerQuickIdleArt(selectedExpr);
+  });
+});
+document.getElementById('btn-arrow-left').addEventListener('click', () => {
+  triggerQuickIdleArt('arrow_left', { circleMode: 'sweep' });
+});
+document.getElementById('btn-arrow-right').addEventListener('click', () => {
+  triggerQuickIdleArt('arrow_right', { circleMode: 'sweep' });
+});
+document.getElementById('btn-arrow-pond').addEventListener('click', () => {
+  triggerQuickIdleArt('arrow_right', { targetWorldPos: { x: POND_POS.x, z: POND_POS.y } });
+});
+function toggleBoostSim(forceState = null) {
+  simOrbit.active = forceState === null ? !simOrbit.active : !!forceState;
+  simOrbit.running = true;
+  btnBoostSim.classList.toggle('active', simOrbit.active);
+}
+btnBoostSim.addEventListener('click', () => toggleBoostSim());
 document.getElementById('btn-pile-quick').addEventListener('click', () => { konoha.setForcePile(true); });
 document.getElementById('btn-assemble-quick').addEventListener('click', () => { konoha.triggerAssemble(); });
 document.getElementById('btn-leaf-reset').addEventListener('click', () => {
@@ -425,6 +469,13 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyH' && !e.repeat) konoha.triggerAssemble();
   if (e.code === 'KeyJ' && !e.repeat) konoha.triggerDance();
   if (e.code === 'KeyK' && !e.repeat) { konoha.setForcePile(true); konoha.triggerSprout(); }
+  if (e.code === 'KeyL' && !e.repeat) {
+    triggerQuickIdleArt(selectedExpr, { circleMode: selectedCircleMode });
+  }
+  if (e.code === 'KeyM' && !e.repeat) {
+    triggerQuickIdleArt(selectedExpr, { circleMode: 'train' });
+  }
+  if (e.code === 'KeyB' && !e.repeat) toggleBoostSim();
   if (e.code === 'Space' && !e.repeat && !player.isJumping) {
     startJump(0);
   }
@@ -495,14 +546,39 @@ function tick(now) {
   if (keys.has('KeyS') || keys.has('ArrowDown')) iz += 1;
 
   const ilen = Math.hypot(ix, iz);
-  if (ilen > 0) { ix /= ilen; iz /= ilen; }
+  if (ilen > 0) {
+    ix /= ilen;
+    iz /= ilen;
+    if (simOrbit.active) {
+      simOrbit.active = false;
+      btnBoostSim.classList.remove('active');
+    }
+  }
 
-  const isRunning = simMove ? !!simMove.running : (keys.has('ShiftLeft') || keys.has('ShiftRight'));
-  const maxSpeed = isRunning ? 5.6 : 3.4;
+  const isRunning = simOrbit.active
+    ? !!simOrbit.running
+    : (simMove ? !!simMove.running : (keys.has('ShiftLeft') || keys.has('ShiftRight')));
 
   let wx = 0;
   let wz = 0;
-  if (simMove && ilen === 0) {
+  if (simOrbit.active && ilen === 0) {
+    const curR = Math.hypot(player.pos.x, player.pos.z);
+    if (curR < 0.4) {
+      wx = 1;
+      wz = 0;
+    } else {
+      const rx = player.pos.x / curR;
+      const rz = player.pos.z / curR;
+      const tx = -rz;
+      const tz = rx;
+      const pull = Math.max(-0.5, Math.min(0.5, (simOrbit.radius - curR) * 0.35));
+      wx = tx + rx * pull;
+      wz = tz + rz * pull;
+      const wl = Math.hypot(wx, wz) || 1;
+      wx /= wl;
+      wz /= wl;
+    }
+  } else if (simMove && ilen === 0) {
     wx = simMove.vx;
     wz = simMove.vz;
   } else {
@@ -512,8 +588,29 @@ function tick(now) {
     wz = -ix * sy + iz * cy;
   }
 
-  const hasMoveInput = ilen > 0 || (simMove && (simMove.vx !== 0 || simMove.vz !== 0));
-  const accel = 1 - Math.exp(-dt * (hasMoveInput ? 7.0 : 5.2));
+  const prevSpeed = Math.hypot(player.vel.x, player.vel.y);
+  const hasMoveInput = ilen > 0 || (simOrbit.active && simOrbit.running) || (simMove && (simMove.vx !== 0 || simMove.vz !== 0));
+  const sprintInput = isRunning && hasMoveInput;
+  const speedOk = player.isJumping
+    ? prevSpeed > 2.2
+    : (prevSpeed > 3.0 || (player.sprintCharge > 0 && prevSpeed > 2.4));
+
+  if (sprintInput && speedOk) {
+    player.sprintCharge = Math.min(3.0, player.sprintCharge + dt);
+  } else {
+    player.sprintCharge = Math.max(0, player.sprintCharge - dt * 2.4);
+  }
+
+  const boostTarget = (sprintInput && speedOk && player.sprintCharge >= 3.0) ? 1 : 0;
+  const boostRate = boostTarget > player.sprintBoost ? 1.9 : 1.6;
+  player.sprintBoost += (boostTarget - player.sprintBoost) * (1 - Math.exp(-dt * boostRate));
+  if (boostTarget === 0 && player.sprintBoost < 0.001) player.sprintBoost = 0;
+
+  const baseMaxSpeed = isRunning ? 5.6 : 3.4;
+  const maxSpeed = isRunning ? baseMaxSpeed * (1 + 0.15 * player.sprintBoost) : baseMaxSpeed;
+  player.currentMaxSpeed = maxSpeed;
+
+  const accel = 1 - Math.exp(-dt * (hasMoveInput ? 6.5 : 4.2));
   player.vel.x += (wx * maxSpeed - player.vel.x) * accel;
   player.vel.y += (wz * maxSpeed - player.vel.y) * accel;
 
@@ -575,7 +672,8 @@ function tick(now) {
   if (nearTree) {
     player.leaves = Math.min(1.0, player.leaves + dt * 0.38);
   } else if (speed > 0.2) {
-    const rate = (isRunning ? 0.045 : 0.024) * konoha.config.shedRate;
+    const boostShedMul = 1 + 0.10 * player.sprintBoost;
+    const rate = (isRunning ? 0.045 * boostShedMul : 0.024) * konoha.config.shedRate;
     player.leaves = Math.max(minLeaves, player.leaves - rate * dt);
   }
 
@@ -597,6 +695,16 @@ function tick(now) {
       ? 'linear-gradient(90deg, #e89f43, #f5d15b)'
       : `linear-gradient(90deg, ${konoha.config.leafMid}, ${konoha.config.leafLight})`;
 
+  const boostChargePct = Math.round((player.sprintCharge / 3.0) * 100);
+  boostBarEl.style.width = `${boostChargePct}%`;
+  if (player.sprintBoost > 0.08) {
+    boostPctEl.textContent = `BOOST XOÁY +${Math.round(player.sprintBoost * 15)}%`;
+    boostBarEl.style.background = 'linear-gradient(90deg, #57ebd8, #f3ff82)';
+  } else {
+    boostPctEl.textContent = `${player.sprintCharge.toFixed(1)}s / 3.0s`;
+    boostBarEl.style.background = 'linear-gradient(90deg, #64d6c4, #b7f5a3)';
+  }
+
   if (konoha.config.paletteKey !== prevPaletteSync) {
     prevPaletteSync = konoha.config.paletteKey;
     syncLeafDevUI();
@@ -610,6 +718,9 @@ function tick(now) {
     velX: player.vel.x,
     velZ: player.vel.y,
     isRunning,
+    sprintBoost: player.sprintBoost,
+    sprintCharge: player.sprintCharge / 3.0,
+    runSpeed: 5.6,
     isJumping: player.isJumping,
     isGliding: player.isGliding,
     jumpVel: player.jumpVel,
@@ -673,22 +784,40 @@ window.__personaTest = {
   triggerGust() { konoha.triggerGust(); },
   triggerDance() { konoha.triggerDance(); },
   triggerSprout() { konoha.setForcePile(true); konoha.triggerSprout(); },
+  triggerIdleArt(shape = 'smiley', opts = null) { konoha.setForcePile(true); konoha.triggerIdleArt(shape, opts); },
   setLeafPile(v, snap = false) { konoha.setForcePile(v, snap); },
   setSimMove(vx = 0, vz = 0, running = false) {
     if (vx === 0 && vz === 0) simMove = null;
     else simMove = { vx, vz, running: !!running };
+  },
+  setSimOrbit(on = true, running = true) {
+    simOrbit.active = !!on;
+    simOrbit.running = !!running;
+    btnBoostSim.classList.toggle('active', simOrbit.active);
   },
   triggerJumpGlide(holdDur = 1.35) { startJump(holdDur); },
   getState() {
     return {
       pos: { x: player.pos.x, y: player.jumpY, z: player.pos.z },
       vel: { x: player.vel.x, z: player.vel.y },
+      maxSpeed: player.currentMaxSpeed,
+      sprintCharge: player.sprintCharge,
+      sprintBoost: player.sprintBoost,
+      boostSpinPhase: konoha.getBoostSpinPhase ? konoha.getBoostSpinPhase() : 0,
+      boostSpinVel: konoha.getBoostSpinVel ? konoha.getBoostSpinVel() : 0,
       isJumping: player.isJumping,
       isGliding: player.isGliding,
       hoverH: konoha.getHoverHeight ? konoha.getHoverHeight() : 0,
       landSpill: konoha.getLandSpill ? konoha.getLandSpill() : 0,
       idlePile: konoha.getIdlePile ? konoha.getIdlePile() : 0,
       danceAmt: konoha.getDanceAmt ? konoha.getDanceAmt() : 0,
+      idleArtState: konoha.getIdleArtState ? konoha.getIdleArtState() : 'idle',
+      idleArtShape: konoha.getIdleArtShape ? konoha.getIdleArtShape() : 'smiley',
+      idleArtBuild: konoha.getIdleArtBuild ? konoha.getIdleArtBuild() : 0,
+      idleArtAmt: konoha.getIdleArtAmt ? konoha.getIdleArtAmt() : 0,
+      idleArtCircleMode: konoha.getIdleArtCircleMode ? konoha.getIdleArtCircleMode() : 'sweep',
+      idleArtRingRot: konoha.getIdleArtRingRot ? konoha.getIdleArtRingRot() : 0,
+      idleArtMicroCount: konoha.getIdleArtMicroCount ? konoha.getIdleArtMicroCount() : 0,
       wakeLen: konoha.getWakeLength ? konoha.getWakeLength() : 0,
       wakeTip: konoha.getWakeTipLocal ? konoha.getWakeTipLocal() : { x: 0, y: 0, z: 0 },
       wakeTipWorld: konoha.getWakeTipWorld ? konoha.getWakeTipWorld() : { x: 0, y: 0, z: 0 },

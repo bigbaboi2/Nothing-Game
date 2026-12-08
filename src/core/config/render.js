@@ -80,7 +80,7 @@ export const lights = {
     fibreNormal: 0.32, // normal perturbation strength
     fibreFine: 0.4, // weight of the fine (x3.7) octave
     // same, when the textures agent maps (manifest keys paper / paperNormal, repeat 2.0 units) are in use
-    useAssetTextures: true,
+    useAssetTextures: false,
     assetFibreScale: 2.0,
     assetFibreTooth: 0.36,
     assetFibreNormal: 1.25,
@@ -136,7 +136,7 @@ export const post = {
   ao: 1.25, // contact-darkening strength
   aoRadius: 0.26, // world units
   aoTint: '#5a3214', // AO darkens toward warm brown, not grey
-  edgeRim: 0.8, // pale paper-core band on depth silhouettes (0 disables)
+  edgeRim: 0, // legacy cardstock rim disabled for clean watercolor edges
   edgeRimColor: '#ffe6b8', // cream (gold: #f5cf94 after the grade), never cool white
   edgeRimPx: 0.9, // inner ring radius in px at 900 px frame height (outer ring = 1.55x). fixer r3: 1.25 -> 0.9 (a thin line)
   // fixer (round 3): the cream band read as a white sticker halo round every piece; gold shows a thin DARKER card edge.

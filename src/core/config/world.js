@@ -141,7 +141,7 @@ export const world = {
     hideAnimals: true,
     hideBees: true,
     hideScraps: true,
-    birdsOnlyLife: true,
+    birdsOnlyLife: false,
   },
 };
 
