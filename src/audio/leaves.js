@@ -371,6 +371,8 @@ export function createLeafAudio({ audio }) {
   let prevInWater = false;
   let turnCooldown = 0;
   let stopCooldown = 0;
+  let kinWadeCooldown = 0;
+  let artShiftCooldown = 0;
   let wasMoving = false;
   let recentMaxSpeed = 0;
 
@@ -824,6 +826,87 @@ export function createLeafAudio({ audio }) {
     });
   }
 
+  function triggerKinSpawn(scale = 0.9) {
+    const k = TUNING.eventIntensity * scale;
+    speakLeaf(nextAgent(), 'rustle', 0.11 * k, 1.08, (Math.random() * 2 - 1) * 0.35, 0.02);
+    spawnPerLeafCloud({
+      count: 10,
+      span: 0.48,
+      startDelay: 0.01,
+      baseGain: 0.056,
+      scale,
+      kind: 'small',
+      panFn: (u, i) => (i % 2 === 0 ? -1 : 1) * lerp(0.14, 0.78, u),
+      pitchFn: (u) => lerp(0.98, 1.32, u),
+      envFn: (u) => 0.4 + 0.6 * Math.sin(Math.PI * u),
+      curve: 0.9,
+    });
+  }
+
+  function triggerKinDissolve(scale = 0.9) {
+    const k = TUNING.eventIntensity * scale;
+    speakLeaf(nextAgent(), 'settle', 0.12 * k, 0.96, 0.0, 0.08);
+    spawnPerLeafCloud({
+      count: 10,
+      span: 0.42,
+      startDelay: 0.01,
+      baseGain: 0.054,
+      scale,
+      kind: 'small',
+      panFn: (u, i) => (i % 2 === 0 ? -1 : 1) * lerp(0.76, 0.08, u),
+      pitchFn: (u) => lerp(1.22, 0.92, u),
+      envFn: (u) => 0.45 + 0.6 * Math.sin(Math.PI * u),
+      curve: 1.05,
+    });
+  }
+
+  function triggerMoundWade(intensity = 0.6) {
+    const k = TUNING.eventIntensity * clamp(intensity, 0.25, 1.1);
+    speakLeaf(nextAgent(), 'brush', 0.08 * k, 0.94, (Math.random() * 2 - 1) * 0.35, 0.0);
+    spawnPerLeafCloud({
+      count: 5,
+      span: 0.16,
+      startDelay: 0.005,
+      baseGain: 0.048,
+      scale: clamp(intensity, 0.3, 1.0),
+      kind: 'mixed',
+      panFn: () => (Math.random() * 2 - 1) * 0.5,
+      pitchFn: () => 0.90 + Math.random() * 0.25,
+      envFn: (u) => 1.0 - u * 0.55,
+      curve: 0.9,
+    });
+  }
+
+  function triggerKinHop(scale = 0.65) {
+    spawnPerLeafCloud({
+      count: 4,
+      span: 0.14,
+      startDelay: 0.0,
+      baseGain: 0.048,
+      scale,
+      kind: 'small',
+      panFn: () => (Math.random() * 2 - 1) * 0.35,
+      pitchFn: (u) => lerp(1.12, 1.38, u),
+      envFn: (u) => 1.0 - u * 0.6,
+      curve: 0.85,
+    });
+  }
+
+  function triggerArtShift(scale = 0.85) {
+    spawnPerLeafCloud({
+      count: 9,
+      span: 0.36,
+      startDelay: 0.0,
+      baseGain: 0.052,
+      scale,
+      kind: 'small',
+      panFn: (u) => Math.sin(u * Math.PI * 2.0) * 0.62,
+      pitchFn: (u) => lerp(0.96, 1.28, u),
+      envFn: (u) => 0.4 + 0.7 * Math.sin(Math.PI * u),
+      curve: 0.95,
+    });
+  }
+
   function triggerWaterSplash(intensity = 1.0) {
     const k = clamp(intensity, 0.4, 1.4);
     const bv = TUNING.waterBabbleVol;
@@ -1008,6 +1091,8 @@ export function createLeafAudio({ audio }) {
     // ---- 6. Auto-Detected Sharp Turn & Sudden Stop Events ----
     if (turnCooldown > 0) turnCooldown -= stepDt;
     if (stopCooldown > 0) stopCooldown -= stepDt;
+    if (kinWadeCooldown > 0) kinWadeCooldown -= stepDt;
+    if (artShiftCooldown > 0) artShiftCooldown -= stepDt;
 
     if (Math.abs(yawRate) > 2.35 && speedNorm > 0.22 && turnCooldown <= 0) {
       triggerTurn(Math.sign(yawRate), clamp(Math.abs(yawRate) / 4.5, 0.55, 1.15) * leafMass);
@@ -1082,6 +1167,23 @@ export function createLeafAudio({ audio }) {
     }
     if (s.assembleTriggered) {
       triggerTransform(1.0);
+    }
+    if (s.kinSpawned) {
+      triggerKinSpawn(0.85 * leafMass);
+    }
+    if (s.kinDissolved) {
+      triggerKinDissolve(0.85 * leafMass);
+    }
+    if ((s.kinWade ?? 0) > 0.22 && kinWadeCooldown <= 0) {
+      triggerMoundWade(clamp(s.kinWade, 0.25, 1.0));
+      kinWadeCooldown = 0.22;
+    }
+    if (s.kinHop) {
+      triggerKinHop(0.65);
+    }
+    if (s.artShift && artShiftCooldown <= 0) {
+      triggerArtShift(0.82 * leafMass);
+      artShiftCooldown = 0.28;
     }
     if (s.allowAbsorb) {
       absorbTimer -= stepDt;

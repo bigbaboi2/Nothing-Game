@@ -432,10 +432,15 @@ vec3 watercolorGroundColor() {
     state.book.hd = GROUND_HALF;
   }
 
-  function refreshCells() {
+  let lastRefreshAx = NONE;
+  let lastRefreshAz = NONE;
+  function refreshCells(force = false) {
     const rad = 15;
     const ax = Math.round(centre.x / TILE_SIZE);
     const az = Math.round(centre.z / TILE_SIZE);
+    if (!force && ax === lastRefreshAx && az === lastRefreshAz) return;
+    lastRefreshAx = ax;
+    lastRefreshAz = az;
     let nw = 0;
     for (let cz = az - rad; cz <= az + rad; cz++) {
       for (let cx = ax - rad; cx <= ax + rad; cx++) {
@@ -451,7 +456,7 @@ vec3 watercolorGroundColor() {
   }
 
   place(0, 0);
-  refreshCells();
+  refreshCells(true);
 
   return {
     group,
@@ -473,7 +478,7 @@ vec3 watercolorGroundColor() {
       refreshCells();
     },
     settle() {
-      refreshCells();
+      refreshCells(true);
     },
     markInk() {},
     setHold() {},

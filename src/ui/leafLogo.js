@@ -40,6 +40,10 @@ function buildTintedSprites() {
   const tctx = tmp.getContext('2d', { willReadFrequently: true });
 
   const sprites = []; // sprites[paletteIdx][speciesIdx] = HTMLCanvasElement
+  const srcCanvas = document.createElement('canvas');
+  srcCanvas.width = tileW;
+  srcCanvas.height = tileH;
+  const srcCtx = srcCanvas.getContext('2d');
 
   for (let p = 0; p < LEAF_PALETTES.length; p++) {
     const pal = LEAF_PALETTES[p];
@@ -49,10 +53,8 @@ function buildTintedSprites() {
       const rowIdx = Math.floor(s / LEAF_ATLAS_COLS);
       const imgData = actx.getImageData(colIdx * tileW, rowIdx * tileH, tileW, tileH);
 
-      const srcCanvas = document.createElement('canvas');
-      srcCanvas.width = tileW;
-      srcCanvas.height = tileH;
-      srcCanvas.getContext('2d').putImageData(imgData, 0, 0);
+      srcCtx.clearRect(0, 0, tileW, tileH);
+      srcCtx.putImageData(imgData, 0, 0);
 
       tctx.clearRect(0, 0, SPRITE_SIZE, SPRITE_SIZE);
       tctx.drawImage(srcCanvas, 0, 0, SPRITE_SIZE, SPRITE_SIZE);
@@ -105,7 +107,6 @@ function buildTintedSprites() {
     }
     sprites.push(row);
   }
-  if (atlasTex && typeof atlasTex.dispose === 'function') atlasTex.dispose();
   return sprites;
 }
 
@@ -121,6 +122,7 @@ export function createLeafLogo({ width = 380, height = 124 } = {}) {
   let cssW = width;
   let cssH = height;
   let dpr = Math.min(2, window.devicePixelRatio || 1);
+  let glowGrad = null;
   let leaves = [];
   const motes = [];
 
@@ -300,14 +302,21 @@ export function createLeafLogo({ width = 380, height = 124 } = {}) {
     canvas.height = Math.round(cssH * dpr);
     canvas.style.width = `${cssW}px`;
     canvas.style.height = `${cssH}px`;
+    glowGrad = ctx.createRadialGradient(cssW * 0.5, cssH * 0.52, 8, cssW * 0.5, cssH * 0.52, cssW * 0.48);
+    glowGrad.addColorStop(0, 'rgba(124, 224, 118, 0.14)');
+    glowGrad.addColorStop(0.55, 'rgba(64, 140, 84, 0.06)');
+    glowGrad.addColorStop(1, 'rgba(20, 40, 28, 0)');
     buildLeaves();
+    renderFrame(0);
   }
 
   let raf = 0;
   let running = false;
   let lastT = 0;
+  let lastRenderT = 0;
   let simT = 0;
   let ambientTimer = 0.6;
+  const MIN_IDLE_STEP_MS = 1000 / 32;
 
   function renderFrame(dt) {
     simT += dt;
@@ -322,15 +331,14 @@ export function createLeafLogo({ width = 380, height = 124 } = {}) {
     }
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.globalAlpha = 1;
     ctx.clearRect(0, 0, cssW, cssH);
 
     // Soft botanical backlit glow behind the wordmark
-    const glow = ctx.createRadialGradient(cssW * 0.5, cssH * 0.52, 8, cssW * 0.5, cssH * 0.52, cssW * 0.48);
-    glow.addColorStop(0, 'rgba(124, 224, 118, 0.14)');
-    glow.addColorStop(0.55, 'rgba(64, 140, 84, 0.06)');
-    glow.addColorStop(1, 'rgba(20, 40, 28, 0)');
-    ctx.fillStyle = glow;
-    ctx.fillRect(0, 0, cssW, cssH);
+    if (glowGrad) {
+      ctx.fillStyle = glowGrad;
+      ctx.fillRect(0, 0, cssW, cssH);
+    }
 
     const windSweep = Math.sin(simT * 0.9) * 0.5 + 0.5;
     const decay = 1 - Math.exp(-dt * 7.5);
@@ -362,14 +370,13 @@ export function createLeafLogo({ width = 380, height = 124 } = {}) {
       const angle = l.baseAngle + wave + flutter + l.pushRot;
       const w = l.size * 1.15;
       const h = l.size * 1.15;
+      const cs = Math.cos(angle) * dpr;
+      const sn = Math.sin(angle) * dpr;
 
-      ctx.save();
       ctx.globalAlpha = l.layer === 0 ? 0.78 : 0.96;
-      ctx.translate(l.x + l.pushX, l.y + l.pushY);
-      ctx.rotate(angle);
-      // Anchor near stem pivot (-0.32 * w)
+      ctx.setTransform(cs, sn, -sn, cs, (l.x + l.pushX) * dpr, (l.y + l.pushY) * dpr);
+      // Anchor near stem pivot (-0.34 * w)
       ctx.drawImage(sprite, -w * 0.34, -h * 0.5, w, h);
-      ctx.restore();
     }
 
     // Floating detached leaf motes
@@ -386,20 +393,23 @@ export function createLeafLogo({ width = 380, height = 124 } = {}) {
       m.rot += m.vrot * dt;
       const alpha = Math.min(1, u * 5) * (1 - u * u) * 0.85;
       const sprite = sprites[m.palIdx][m.species];
-      ctx.save();
+      const cs = Math.cos(m.rot) * dpr;
+      const sn = Math.sin(m.rot) * dpr;
       ctx.globalAlpha = alpha;
-      ctx.translate(m.x, m.y);
-      ctx.rotate(m.rot);
+      ctx.setTransform(cs, sn, -sn, cs, m.x * dpr, m.y * dpr);
       ctx.drawImage(sprite, -m.size * 0.5, -m.size * 0.5, m.size, m.size);
-      ctx.restore();
     }
+    ctx.globalAlpha = 1;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
   function tick(now) {
     if (!running) return;
     raf = requestAnimationFrame(tick);
-    const dt = lastT ? Math.min(0.05, (now - lastT) / 1000) : 1 / 60;
+    if (!ptrActive && ptrSpeed < 0.5 && lastRenderT && now - lastRenderT < MIN_IDLE_STEP_MS) return;
+    const dt = lastT ? Math.min(0.06, (now - lastT) / 1000) : 1 / 60;
     lastT = now;
+    lastRenderT = now;
     renderFrame(dt);
   }
 
@@ -428,6 +438,7 @@ export function createLeafLogo({ width = 380, height = 124 } = {}) {
       if (running) return;
       running = true;
       lastT = 0;
+      lastRenderT = 0;
       raf = requestAnimationFrame(tick);
     },
     stop() {

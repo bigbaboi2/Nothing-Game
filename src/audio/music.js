@@ -800,6 +800,201 @@ function getSample(inst, midi) {
   return buf;
 }
 
+function createPianoTask(midi) {
+  const sr = NOTE_SR;
+  const f = 440 * Math.pow(2, (midi - 69) / 12);
+  const dur = Math.max(3.0, Math.min(7.2, 7.2 - (midi - 36) * 0.072));
+  const n = Math.floor(sr * dur);
+  const out = new Float32Array(n);
+  const B = 0.000075 * Math.pow(2, (midi - 40) / 12);
+  const d0 = 0.52 + Math.max(0, midi - 40) * 0.02;
+  const maxK = Math.max(3, Math.min(14, Math.floor(4200 / f)));
+  let k = 1;
+  return () => {
+    if (k <= maxK) {
+      const fk = f * k * Math.sqrt(1 + B * k * k);
+      if (fk > sr * 0.45) {
+        k = maxK + 1;
+        return false;
+      }
+      const amp = Math.pow(k, -1.85) * Math.abs(Math.sin((Math.PI * k) / 8.3)) / Math.abs(Math.sin(Math.PI / 8.3));
+      const dk = d0 * (1 + 0.38 * (k - 1));
+      const rFast = Math.exp((-dk * 2.9) / sr);
+      const rSlow = Math.exp((-dk * 0.65) / sr);
+      for (let s = 0; s < 2; s++) {
+        const cents = (s ? 1 : -1) * (0.45 + 0.1 * k);
+        const w = (2 * Math.PI * fk * Math.pow(2, cents / 1200)) / sr;
+        const c2 = 2 * Math.cos(w);
+        const ph = hash(midi, k * 2 + s) * 6.283;
+        let y1 = Math.sin(ph - w);
+        let y2 = Math.sin(ph - 2 * w);
+        let eF = 0.58 * amp * 0.5;
+        let eS = 0.42 * amp * 0.5;
+        for (let i = 0; i < n; i++) {
+          const y = c2 * y1 - y2;
+          y2 = y1; y1 = y;
+          out[i] += y * (eF + eS);
+          eF *= rFast; eS *= rSlow;
+        }
+      }
+      k++;
+      return false;
+    }
+    let seed = (midi * 2654435761) >>> 0;
+    let lp = 0;
+    const thump = 0.022 * Math.min(1, 220 / f + 0.3);
+    const att = Math.floor(sr * 0.005);
+    const rel = Math.floor(sr * 0.55);
+    for (let i = 0; i < n; i++) {
+      if (i < sr * 0.035) {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        lp += ((seed / 2147483648 - 1) - lp) * 0.14;
+        out[i] += lp * thump * Math.exp(-i / (sr * 0.007));
+      }
+      if (i < att) out[i] *= i / att;
+      if (i > n - rel) out[i] *= (n - i) / rel;
+    }
+    sampleCache.set(`piano:${midi}`, normalize(out));
+    return true;
+  };
+}
+
+function createHarpTask(midi) {
+  const sr = NOTE_SR;
+  const f = 440 * Math.pow(2, (midi - 69) / 12);
+  const dur = Math.max(2.2, Math.min(4.2, 4.2 - (midi - 48) * 0.04));
+  const n = Math.floor(sr * dur);
+  const out = new Float32Array(n);
+  const dLen = Math.max(4, Math.floor(sr / f));
+  const ring = new Float32Array(dLen);
+  let seed = ((midi * 747796405) ^ 0x517cc1b7) >>> 0;
+  let initLp = 0;
+  for (let i = 0; i < dLen; i++) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    const white = seed / 2147483648 - 1;
+    initLp += (white - initLp) * 0.45;
+    ring[i] = initLp * 0.72 + Math.sin((2 * Math.PI * i) / dLen) * 0.28;
+  }
+  const damp = Math.min(0.9978, 0.9935 + Math.max(0, 76 - midi) * 0.00012);
+  let idx = 0;
+  let prev = 0;
+  const wBody = (2 * Math.PI * f) / sr;
+  const bodyDecay = Math.exp(-3.2 / sr);
+  let bEnv = 0.14;
+  const att = Math.floor(sr * 0.003);
+  const rel = Math.floor(sr * 0.35);
+  let cursor = 0;
+  const SLICE = 16384;
+  return () => {
+    const end = Math.min(n, cursor + SLICE);
+    for (let i = cursor; i < end; i++) {
+      const cur = ring[idx];
+      const next = (0.54 * cur + 0.46 * prev) * damp;
+      prev = cur;
+      ring[idx] = next;
+      idx = (idx + 1) % dLen;
+      let sample = cur + Math.sin(wBody * i) * bEnv;
+      bEnv *= bodyDecay;
+      if (i < att) sample *= i / att;
+      if (i > n - rel) sample *= (n - i) / rel;
+      out[i] = sample;
+    }
+    cursor = end;
+    if (cursor < n) return false;
+    sampleCache.set(`harp:${midi}`, normalize(out));
+    return true;
+  };
+}
+
+function createBellTask(midi) {
+  const sr = NOTE_SR;
+  const f = 440 * Math.pow(2, (midi - 69) / 12);
+  const dur = Math.max(3.2, Math.min(5.0, 5.0 - (midi - 72) * 0.05));
+  const n = Math.floor(sr * dur);
+  const out = new Float32Array(n);
+  const ratios = [1, 2, 3, 4.02, 5.98];
+  const amps = [1.0, 0.38, 0.14, 0.09, 0.04];
+  const decays = [0.78, 1.35, 2.2, 3.1, 4.4];
+  let k = 0;
+  return () => {
+    if (k < ratios.length) {
+      const fk = f * ratios[k];
+      if (fk > sr * 0.45) {
+        k = ratios.length;
+        return false;
+      }
+      const r = Math.exp(-decays[k] / sr);
+      const voices = k < 2 ? 2 : 1;
+      for (let s = 0; s < voices; s++) {
+        const cents = voices === 2 ? (s ? 0.6 : -0.6) : 0;
+        const w = (2 * Math.PI * fk * Math.pow(2, cents / 1200)) / sr;
+        const c2 = 2 * Math.cos(w);
+        const ph = hash(midi + 300, k * 2 + s) * 6.283;
+        let y1 = Math.sin(ph - w);
+        let y2 = Math.sin(ph - 2 * w);
+        let e = amps[k] / voices;
+        for (let i = 0; i < n; i++) {
+          const y = c2 * y1 - y2;
+          y2 = y1; y1 = y;
+          out[i] += y * e;
+          e *= r;
+        }
+      }
+      k++;
+      return false;
+    }
+    const att = Math.floor(sr * 0.002);
+    const rel = Math.floor(sr * 0.45);
+    for (let i = 0; i < n; i++) {
+      if (i < att) out[i] *= i / att;
+      if (i > n - rel) out[i] *= (n - i) / rel;
+    }
+    sampleCache.set(`bell:${midi}`, normalize(out));
+    return true;
+  };
+}
+
+function createSampleTask(inst, midi) {
+  if (inst === 'harp') return createHarpTask(midi);
+  if (inst === 'bell') return createBellTask(midi);
+  return createPianoTask(midi);
+}
+
+const reverbCache = new Map();
+function createReverbTask(sr) {
+  if (reverbCache.has(sr)) return () => true;
+  const n = Math.floor(sr * 5.2);
+  const pre = Math.floor(sr * 0.028);
+  const ch0 = new Float32Array(n);
+  const ch1 = new Float32Array(n);
+  const channels = [ch0, ch1];
+  let s = 48271;
+  let c = 0;
+  let i = pre;
+  let lp = 0;
+  const SLICE = 16384;
+  return () => {
+    const d = channels[c];
+    const end = Math.min(n, i + SLICE);
+    for (; i < end; i++) {
+      s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+      const rnd = s / 2147483648 - 1;
+      const t = (i - pre) / sr;
+      lp += (rnd - lp) * (0.04 + 0.16 * Math.exp(-t * 1.6));
+      d[i] = lp * Math.exp(-t * 1.28) * Math.min(1, t / 0.04);
+    }
+    if (i < n) return false;
+    c++;
+    if (c < 2) {
+      i = pre;
+      lp = 0;
+      return false;
+    }
+    reverbCache.set(sr, channels);
+    return true;
+  };
+}
+
 // Prioritized warmup: 'menu' first, then 'dream' (first in-game track), then the remaining tracks.
 const { WARMUP_QUEUE, MENU_WARM_COUNT, DREAM_WARM_COUNT } = (() => {
   const seen = new Set();
@@ -841,6 +1036,12 @@ function makeReverb(ctx) {
   const sr = ctx.sampleRate;
   const n = Math.floor(sr * 5.2);
   const buf = ctx.createBuffer(2, n, sr);
+  const cached = reverbCache.get(sr);
+  if (cached) {
+    buf.getChannelData(0).set(cached[0]);
+    buf.getChannelData(1).set(cached[1]);
+    return buf;
+  }
   let s = 48271;
   const rnd = () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 2147483648 - 1);
   const pre = Math.floor(sr * 0.028);
@@ -1196,7 +1397,7 @@ function scheduleBeatWindow(ctx, bus, trackId, st, now, beatsPerSec, fromBeat, t
   }
 }
 
-export function createMusic({ audio }) {
+export function createMusic({ audio, deferWarmup = false }) {
   const M = CONFIG.audio.music;
   let ctx = null;
   let bus = null;
@@ -1211,6 +1412,112 @@ export function createMusic({ audio }) {
   let paused = false;
   let volume = 0.75;
   let warmIdx = 0;
+  let warmupAllowed = !deferWarmup;
+  let inGameWarmupAllowed = !deferWarmup;
+  let inGameWarmupTimer = 0;
+  let activeSampleTask = null;
+  let reverbTask = null;
+  let reverbReady = false;
+  let pumpHandle = 0;
+  let pumpMode = 0; // 0 = none, 1 = rIC, 2 = timeout
+  let disposed = false;
+
+  function clearPump() {
+    if (!pumpHandle) return;
+    if (pumpMode === 1 && typeof cancelIdleCallback === 'function') cancelIdleCallback(pumpHandle);
+    else clearTimeout(pumpHandle);
+    pumpHandle = 0;
+    pumpMode = 0;
+  }
+
+  function schedulePump() {
+    if (disposed || paused || !warmupAllowed || pumpHandle) return;
+    const menuDone = activeScene === 'menu' && warmIdx >= MENU_WARM_COUNT && reverbReady && !inGameWarmupAllowed;
+    if (menuDone || (warmIdx >= WARMUP_QUEUE.length && reverbReady)) return;
+    if (typeof requestIdleCallback === 'function') {
+      pumpMode = 1;
+      pumpHandle = requestIdleCallback(runWarmupSlice, { timeout: 60 });
+    } else {
+      pumpMode = 2;
+      pumpHandle = setTimeout(runWarmupSlice, 16);
+    }
+  }
+
+  function armInGameWarmupLater() {
+    if (inGameWarmupAllowed || inGameWarmupTimer || disposed) return;
+    inGameWarmupTimer = setTimeout(() => {
+      inGameWarmupTimer = 0;
+      inGameWarmupAllowed = true;
+      schedulePump();
+    }, 4000);
+  }
+
+  function runWarmupSlice() {
+    pumpHandle = 0;
+    pumpMode = 0;
+    if (disposed || paused || !warmupAllowed) return;
+    const budgetMs = activeScene === 'menu' && warmIdx >= MENU_WARM_COUNT ? 1.5 : 2.5;
+    const t0 = performance.now();
+
+    while (performance.now() - t0 < budgetMs) {
+      if (warmIdx < MENU_WARM_COUNT) {
+        if (!activeSampleTask) {
+          const [inst, midi] = WARMUP_QUEUE[warmIdx];
+          if (sampleCache.has(`${inst}:${midi}`)) {
+            warmIdx++;
+            continue;
+          }
+          activeSampleTask = createSampleTask(inst, midi);
+        }
+        if (activeSampleTask()) {
+          activeSampleTask = null;
+          warmIdx++;
+        }
+        continue;
+      }
+
+      if (!reverbReady) {
+        const sr = (audio.context && audio.context.sampleRate) || CONFIG.audio.sampleRate || 48000;
+        if (!reverbTask) reverbTask = createReverbTask(sr);
+        if (reverbTask()) {
+          reverbTask = null;
+          reverbReady = true;
+        }
+        continue;
+      }
+
+      if (activeScene === 'menu' && !inGameWarmupAllowed) {
+        armInGameWarmupLater();
+        return;
+      }
+
+      if (warmIdx < WARMUP_QUEUE.length) {
+        if (!activeSampleTask) {
+          const [inst, midi] = WARMUP_QUEUE[warmIdx];
+          if (sampleCache.has(`${inst}:${midi}`)) {
+            warmIdx++;
+            continue;
+          }
+          activeSampleTask = createSampleTask(inst, midi);
+        }
+        if (activeSampleTask()) {
+          activeSampleTask = null;
+          warmIdx++;
+        }
+        continue;
+      }
+
+      return;
+    }
+
+    schedulePump();
+  }
+
+  function setWarmupAllowed(v) {
+    warmupAllowed = !!v;
+    if (warmupAllowed) schedulePump();
+    else clearPump();
+  }
 
   function currentTrackId() {
     return activeScene === 'menu' ? 'menu' : activeGameTrack;
@@ -1272,11 +1579,13 @@ export function createMusic({ audio }) {
     const next = name === 'menu' ? 'menu' : 'game';
     if (next === activeScene) return;
     activeScene = next;
+    if (activeScene !== 'menu') inGameWarmupAllowed = true;
     const tid = currentTrackId();
     resetTrackCursor(tid);
     if (bus && ctx) {
       applyCrossfade();
     }
+    schedulePump();
   }
 
   function nextTrack() {
@@ -1291,10 +1600,6 @@ export function createMusic({ audio }) {
 
   function tick() {
     if (paused) return;
-    for (let step = 0; step < 2 && warmIdx < WARMUP_QUEUE.length; step++) {
-      const [inst, midi] = WARMUP_QUEUE[warmIdx++];
-      getSample(inst, midi);
-    }
 
     const tid = currentTrackId();
     if (tid === 'menu' && warmIdx < MENU_WARM_COUNT) return;
@@ -1394,6 +1699,7 @@ export function createMusic({ audio }) {
     get scene() { return activeScene; },
     get track() { return currentTrackId(); },
     setScene,
+    setWarmupAllowed,
     nextTrack,
     /** Gameplay feedback: chime('stamp' | 'scrap' | 'lantern'). Quiet, in the current chord, rate-limited. @returns true if it sounded */
     chime,
@@ -1403,15 +1709,31 @@ export function createMusic({ audio }) {
     setPaused(p) {
       paused = !!p;
       if (paused) {
+        clearPump();
         stopLiveVoices();
-      } else if (ctx) {
-        const st = trackState[currentTrackId()];
-        if (st) st.lastTime = ctx.currentTime;
+      } else {
+        if (ctx) {
+          const st = trackState[currentTrackId()];
+          if (st) st.lastTime = ctx.currentTime;
+        }
+        schedulePump();
       }
       level();
     },
-    refresh: level,
+    refresh() {
+      if (audio.context && audio.context.state === 'running') {
+        warmupAllowed = true;
+        schedulePump();
+      }
+      level();
+    },
     dispose() {
+      disposed = true;
+      clearPump();
+      if (inGameWarmupTimer) {
+        clearTimeout(inGameWarmupTimer);
+        inGameWarmupTimer = 0;
+      }
       clearInterval(timer);
       stopLiveVoices();
       if (bus) bus.out.disconnect();

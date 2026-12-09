@@ -8,6 +8,7 @@ import { rngAt } from '../core/rng.js';
 import { PALETTE_KEYS, chooseTreePaletteKey, getPalette } from './palettes.js';
 import { getTree1MaterialSet, createTree1Instance } from './tree1.js';
 import { getTree2MaterialSet, createTree2Instance } from './tree2.js';
+import { getPineMaterialSet, createPineInstance } from './pine.js';
 import { getBushMaterialSet, createBushInstance } from './bush.js';
 import { getBridgeMaterialSet, createBridgeInstance } from './bridge.js';
 import { createFarForestBatch } from './farlod.js';
@@ -91,15 +92,16 @@ export function createWatercolorForest({ scene, world, wfc, lights, daynight, qu
     wireframe: false,
   };
 
-  const matSets = { tree1: new Map(), tree2: new Map(), bush: new Map(), bridge: new Map() };
+  const matSets = { tree1: new Map(), tree2: new Map(), pine: new Map(), bush: new Map(), bridge: new Map() };
   for (const key of PALETTE_KEYS) {
     matSets.tree1.set(key, getTree1MaterialSet(key));
     matSets.tree2.set(key, getTree2MaterialSet(key));
+    matSets.pine.set(key, getPineMaterialSet(key));
     matSets.bush.set(key, getBushMaterialSet(key));
     matSets.bridge.set(key, getBridgeMaterialSet(key));
   }
 
-  const pools = { tree1: [], tree2: [], bush: [], bridge: [] };
+  const pools = { tree1: [], tree2: [], pine: [], bush: [], bridge: [] };
   const activeTiles = new Map(); // tileKey -> { cx, cz, cell, items: [{ spec, inst, lod }] }
   const farBatch = createFarForestBatch({ maxTrees: 2048, maxBushes: 2048 });
   group.add(farBatch.group);
@@ -117,6 +119,7 @@ export function createWatercolorForest({ scene, world, wfc, lights, daynight, qu
     if (!inst) {
       if (type === 'tree1') inst = createTree1Instance(matSet);
       else if (type === 'tree2') inst = createTree2Instance(matSet);
+      else if (type === 'pine') inst = createPineInstance(matSet);
       else if (type === 'bridge') inst = createBridgeInstance(matSet);
       else inst = createBushInstance(matSet, settings.quality);
       group.add(inst.group);
@@ -212,7 +215,45 @@ export function createWatercolorForest({ scene, world, wfc, lights, daynight, qu
 
     const placedTrunks = [];
 
+    let pineChance = 0.14;
+    if (model === 'deep_pines') pineChance = 0.88;
+    else if (biome === 'pinewood') pineChance = 0.82;
+    else if (model === 'snow_pines') pineChance = 0.82;
+    else if (biome === 'snow') pineChance = 0.62;
+    else if (biome === 'heartland') pineChance = 0.14 + macro * 0.08;
+    else if (biome === 'blossom') pineChance = 0.06;
+    else if (biome === 'desert') pineChance = 0.0;
+
     for (let i = 0; i < treeCount; i++) {
+      let type = 'tree2';
+      if (rng() < pineChance) type = 'pine';
+      else if (rng() < 0.52) type = 'tree1';
+
+      let baseScale;
+      let scaleXZMul = 1.0;
+      let scaleYMul = 1.0;
+      let tiltX = 0.0;
+      let tiltZ = 0.0;
+      let minSpacing = 0.62;
+      let trunkRadius;
+
+      if (type === 'pine') {
+        const age = rng();
+        if (age < 0.20) baseScale = 0.26 + rng() * 0.12;
+        else if (age < 0.64) baseScale = 0.38 + rng() * 0.16;
+        else if (age < 0.90) baseScale = 0.54 + rng() * 0.15;
+        else baseScale = 0.69 + rng() * 0.16;
+        scaleXZMul = 0.86 + rng() * 0.28;
+        scaleYMul = 0.90 + rng() * 0.28;
+        tiltX = (rng() - 0.5) * 0.085;
+        tiltZ = (rng() - 0.5) * 0.085;
+        minSpacing = baseScale < 0.38 ? 0.48 : baseScale > 0.68 ? 0.68 : 0.62;
+        trunkRadius = 0.14 * baseScale * scaleXZMul;
+      } else {
+        baseScale = type === 'tree1' ? 0.19 + rng() * 0.14 : 0.18 + rng() * 0.13;
+        trunkRadius = 0.13 * (baseScale / 0.28);
+      }
+
       let placed = false;
       for (let attempt = 0; attempt < 12 && !placed; attempt++) {
         const lx = (rng() * 2 - 1) * HALF;
@@ -222,14 +263,12 @@ export function createWatercolorForest({ scene, world, wfc, lights, daynight, qu
         if (!isSafeSpot(wx, wz, 0.30)) continue;
         let tooClose = false;
         for (let k = 0; k < placedTrunks.length; k++) {
-          if (Math.hypot(wx - placedTrunks[k][0], wz - placedTrunks[k][1]) < 0.62) {
+          if (Math.hypot(wx - placedTrunks[k][0], wz - placedTrunks[k][1]) < minSpacing) {
             tooClose = true;
             break;
           }
         }
         if (tooClose) continue;
-        const type = rng() < 0.52 ? 'tree1' : 'tree2';
-        const baseScale = type === 'tree1' ? 0.19 + rng() * 0.14 : 0.18 + rng() * 0.13;
         const palKey = chooseTreePaletteKey(biome, rng(), settings.forcePalette, settings.strayBiomeChance, rng());
         items.push({
           type,
@@ -237,8 +276,12 @@ export function createWatercolorForest({ scene, world, wfc, lights, daynight, qu
           wy: world.heightAt(wx, wz),
           wz,
           rotY: rng() * Math.PI * 2,
+          tiltX,
+          tiltZ,
           baseScale,
-          trunkRadius: 0.13 * (baseScale / 0.28),
+          scaleXZMul,
+          scaleYMul,
+          trunkRadius,
           paletteKey: palKey,
         });
         placedTrunks.push([wx, wz]);
@@ -281,6 +324,14 @@ export function createWatercolorForest({ scene, world, wfc, lights, daynight, qu
     return items;
   }
 
+  let farDirty = true;
+  let lastSyncPx = NaN;
+  let lastSyncPz = NaN;
+  let lastSyncRefX = NaN;
+  let lastSyncRefZ = NaN;
+  let lastSyncTileCount = -1;
+  let lastSyncKey = '';
+
   function syncActiveTiles(travellerPos, snap = false) {
     settings.lodEnabled = state.lodEnabled !== false;
     settings.lodNearDist = state.lodNearDist ?? 6.0;
@@ -288,18 +339,41 @@ export function createWatercolorForest({ scene, world, wfc, lights, daynight, qu
     settings.shadowCullRadius = state.shadowCullRadius ?? 8.5;
 
     const tiles = world.activeTiles();
-    const seen = new Set();
     const vr = world.viewReach || {};
     const treeTiles = Math.min(
       13.0,
       Math.max(2.0, (state.treeRenderRadius ?? state.chunkRadius ?? 5.0) + (vr.fpBonus || 0) + (vr.zoomBonus || 0)),
     );
-    const treeRWorld = treeTiles * TILE_SIZE + TILE_SIZE * 0.6;
-    const treeR2 = treeRWorld * treeRWorld;
     const refX = vr.center ? vr.center.x : (travellerPos ? travellerPos.x : 0);
     const refZ = vr.center ? vr.center.z : (travellerPos ? travellerPos.z : 0);
     const px = travellerPos ? travellerPos.x : refX;
     const pz = travellerPos ? travellerPos.z : refZ;
+    const curSyncKey = `${settings.lodEnabled ? 1 : 0}|${settings.lodNearDist}|${settings.lodFarDist}|${settings.shadowCullRadius}|${treeTiles}|${settings.treeScale}|${settings.desertBareness}|${settings.visible ? 1 : 0}|${settings.fxEnabled ? 1 : 0}|${settings.castShadows ? 1 : 0}`;
+
+    if (
+      !snap &&
+      !farDirty &&
+      tiles.length === lastSyncTileCount &&
+      Math.abs(px - lastSyncPx) < 0.02 &&
+      Math.abs(pz - lastSyncPz) < 0.02 &&
+      Math.abs(refX - lastSyncRefX) < 0.02 &&
+      Math.abs(refZ - lastSyncRefZ) < 0.02 &&
+      curSyncKey === lastSyncKey
+    ) {
+      let animating = false;
+      for (let i = 0; i < tiles.length; i++) {
+        const fp = tiles[i].fold.progress;
+        if (fp > 0.01 && fp < 1) {
+          animating = true;
+          break;
+        }
+      }
+      if (!animating) return;
+    }
+
+    const seen = new Set();
+    const treeRWorld = treeTiles * TILE_SIZE + TILE_SIZE * 0.6;
+    const treeR2 = treeRWorld * treeRWorld;
 
     const nearR = settings.lodNearDist;
     const farR = settings.lodFarDist;
@@ -368,6 +442,10 @@ export function createWatercolorForest({ scene, world, wfc, lights, daynight, qu
             const phase = ((spec.wx * 0.37 + spec.wz * 0.61) % 1 + 1) % 1;
             if (spec.type === 'bush') {
               farBatch.pushBush(spec.wx, spec.wy, spec.wz, spec.rotY, s, pal, phase);
+            } else if (spec.type === 'pine') {
+              const sxz = s * (spec.scaleXZMul || 1);
+              const sy = s * (spec.scaleYMul || 1);
+              farBatch.pushPine(spec.wx, spec.wy, spec.wz, spec.rotY, sxz, sy, sxz, pal, phase);
             } else {
               const bare = spec.paletteKey === 'desert' && settings.desertBareness !== undefined
                 ? settings.desertBareness
@@ -380,12 +458,19 @@ export function createWatercolorForest({ scene, world, wfc, lights, daynight, qu
           if (!item.inst) {
             const inst = acquireInstance(spec.type, spec.paletteKey);
             inst.group.position.set(spec.wx, spec.wy, spec.wz);
-            inst.group.rotation.y = spec.rotY;
+            inst.group.rotation.order = 'YXZ';
+            inst.group.rotation.set(spec.tiltX || 0, spec.rotY, spec.tiltZ || 0);
             item.inst = inst;
           }
           const inst = item.inst;
           inst.group.visible = itemVisible;
-          inst.group.scale.setScalar(s);
+          if (spec.type === 'pine') {
+            const sxz = s * (spec.scaleXZMul || 1);
+            const sy = s * (spec.scaleYMul || 1);
+            inst.group.scale.set(sxz, sy, sxz);
+          } else {
+            inst.group.scale.setScalar(s);
+          }
           if (inst.setLod) inst.setLod(targetLod, settings.quality);
           if (inst.setCastShadow) {
             const allowShadow = settings.castShadows && (!settings.lodEnabled || (targetLod === 0 && dSq <= shadowR2));
@@ -412,6 +497,22 @@ export function createWatercolorForest({ scene, world, wfc, lights, daynight, qu
         activeTiles.delete(key);
       }
     }
+
+    let stillAnimating = false;
+    for (let i = 0; i < tiles.length; i++) {
+      const fp = tiles[i].fold.progress;
+      if (fp > 0.01 && fp < 1) {
+        stillAnimating = true;
+        break;
+      }
+    }
+    farDirty = stillAnimating;
+    lastSyncPx = px;
+    lastSyncPz = pz;
+    lastSyncRefX = refX;
+    lastSyncRefZ = refZ;
+    lastSyncTileCount = tiles.length;
+    lastSyncKey = curSyncKey;
   }
 
   function updateMaterials(dt, travellerPos) {
@@ -454,7 +555,7 @@ export function createWatercolorForest({ scene, world, wfc, lights, daynight, qu
       pixelRatio: typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1,
     };
 
-    for (const kind of ['tree1', 'tree2', 'bush', 'bridge']) {
+    for (const kind of ['tree1', 'tree2', 'pine', 'bush', 'bridge']) {
       for (const matSet of matSets[kind].values()) {
         matSet.update(params);
       }
@@ -463,6 +564,7 @@ export function createWatercolorForest({ scene, world, wfc, lights, daynight, qu
   }
 
   function rebuild() {
+    farDirty = true;
     for (const entry of activeTiles.values()) {
       for (let j = 0; j < entry.items.length; j++) {
         if (entry.items[j].inst) releaseInstance(entry.items[j].inst);
@@ -634,31 +736,36 @@ export function createWatercolorForest({ scene, world, wfc, lights, daynight, qu
     rebuild,
     refreshPalettes,
     setVisible(v) {
+      farDirty = true;
       settings.visible = !!v;
       group.visible = settings.visible;
       farBatch.setVisible(settings.visible);
     },
     setCastShadows(v) {
+      farDirty = true;
       settings.castShadows = !!v;
       for (const entry of activeTiles.values()) {
         for (const item of entry.items) {
           if (item.inst && item.inst.setCastShadow) item.inst.setCastShadow(settings.castShadows && item.lod === 0);
         }
       }
-      for (const k of ['tree1', 'tree2', 'bush', 'bridge']) {
+      for (const k of ['tree1', 'tree2', 'pine', 'bush', 'bridge']) {
         for (const inst of pools[k]) {
           if (inst.setCastShadow) inst.setCastShadow(settings.castShadows);
         }
       }
     },
     setFxEnabled(v) {
+      farDirty = true;
       settings.fxEnabled = !!v;
     },
     setForcePalette(key) {
+      farDirty = true;
       settings.forcePalette = key || null;
       rebuild();
     },
     setQuality(q) {
+      farDirty = true;
       settings.quality = q === 'low' ? 'low' : q === 'med' || q === 'medium' ? 'medium' : 'high';
       for (const entry of activeTiles.values()) {
         for (const item of entry.items) {
@@ -668,7 +775,7 @@ export function createWatercolorForest({ scene, world, wfc, lights, daynight, qu
     },
     setWireframe(v) {
       settings.wireframe = !!v;
-      for (const kind of ['tree1', 'tree2', 'bush', 'bridge']) {
+      for (const kind of ['tree1', 'tree2', 'pine', 'bush', 'bridge']) {
         for (const matSet of matSets[kind].values()) matSet.setWireframe(settings.wireframe);
       }
       farBatch.setWireframe(settings.wireframe);
@@ -676,6 +783,7 @@ export function createWatercolorForest({ scene, world, wfc, lights, daynight, qu
     stats() {
       let tree1 = 0;
       let tree2 = 0;
+      let pine = 0;
       let bush = 0;
       let fxActive = 0;
       let lod0 = 0;
@@ -689,6 +797,7 @@ export function createWatercolorForest({ scene, world, wfc, lights, daynight, qu
             lod2++;
             if (item.spec.type === 'tree1') tree1++;
             else if (item.spec.type === 'tree2') tree2++;
+            else if (item.spec.type === 'pine') pine++;
             else bush++;
             continue;
           }
@@ -698,6 +807,7 @@ export function createWatercolorForest({ scene, world, wfc, lights, daynight, qu
           else lod0++;
           if (inst.type === 'tree1') tree1++;
           else if (inst.type === 'tree2') tree2++;
+          else if (inst.type === 'pine') pine++;
           else bush++;
           if (inst.fxGroup && inst.fxGroup.visible) fxActive++;
         }
@@ -705,20 +815,21 @@ export function createWatercolorForest({ scene, world, wfc, lights, daynight, qu
       return {
         tree1,
         tree2,
+        pine,
         bush,
         fxActive,
         lod0,
         lod1,
         lod2,
         farBatch: farBatch.stats(),
-        totalVisible: tree1 + tree2 + bush,
-        pooled: pools.tree1.length + pools.tree2.length + pools.bush.length,
+        totalVisible: tree1 + tree2 + pine + bush,
+        pooled: pools.tree1.length + pools.tree2.length + pools.pine.length + pools.bush.length,
       };
     },
     dispose() {
       rebuild();
       farBatch.dispose();
-      for (const k of ['tree1', 'tree2', 'bush', 'bridge']) {
+      for (const k of ['tree1', 'tree2', 'pine', 'bush', 'bridge']) {
         for (const inst of pools[k]) inst.dispose();
         pools[k].length = 0;
         for (const ms of matSets[k].values()) ms.dispose();

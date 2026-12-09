@@ -242,6 +242,78 @@ const IDLE_ART_SHAPES = {
       ...tagArt(makeArtLineStroke(0.16, -0.35, 0.16, -0.52, 4, 0.965, 0.03, 4), 4, 0.16, -0.34),
     ];
   },
+  rabbit() {
+    return [
+      // Sitting plump body
+      ...tagArt(makeArtArcStroke(-0.04, -0.26, 0.34, -0.85 * Math.PI, 0.85 * Math.PI, 26, 0.00, 0.26, 4, 1.08, 0.92), 3, 0.0, -0.25),
+      // Fluffy cotton tail on left
+      ...tagArt(makeArtArcStroke(-0.44, -0.32, 0.11, 0, Math.PI * 2, 12, 0.26, 0.10, 4), 3, 0.0, -0.25),
+      // Front paws & ground feet
+      ...tagArt(makeArtLineStroke(-0.18, -0.58, 0.32, -0.58, 12, 0.36, 0.08, 4), 3, 0.0, -0.25),
+      // Head + eye + nose
+      ...tagArt(makeArtArcStroke(0.16, 0.14, 0.22, 0, Math.PI * 2, 18, 0.44, 0.14, 4, 1.05, 0.96), 13, 0.14, 0.14),
+      ...tagArt(makeArtOvalEye(0.24, 0.18, 8, 0.58, 0.05, 0.045, 0.055), 13, 0.14, 0.14),
+      ...tagArt(makeArtNose(0.38, 0.11, 0.63, 0.04, 4), 13, 0.14, 0.14),
+      // Two tall bunny ears
+      ...tagArt(makeArtLineStroke(0.06, 0.34, -0.06, 0.92, 12, 0.67, 0.08, 4), 14, 0.08, 0.34),
+      ...tagArt(makeArtLineStroke(-0.06, 0.92, 0.08, 0.36, 10, 0.75, 0.08, 4), 14, 0.08, 0.34),
+      ...tagArt(makeArtLineStroke(0.18, 0.35, 0.16, 0.95, 12, 0.83, 0.08, 4), 14, 0.08, 0.34),
+      ...tagArt(makeArtLineStroke(0.16, 0.95, 0.28, 0.32, 10, 0.91, 0.09, 4), 14, 0.08, 0.34),
+    ];
+  },
+  butterfly() {
+    return [
+      // Center body & 2 curved antennae
+      ...tagArt(makeArtLineStroke(0.0, -0.44, 0.0, 0.36, 12, 0.00, 0.12, 4), 3, 0.0, 0.0),
+      ...tagArt(makeArtArcStroke(-0.12, 0.46, 0.22, -0.2 * Math.PI, 0.58 * Math.PI, 8, 0.12, 0.06, 4), 3, 0.0, 0.0),
+      ...tagArt(makeArtArcStroke(0.12, 0.46, 0.22, 0.42 * Math.PI, 1.2 * Math.PI, 8, 0.18, 0.06, 4), 3, 0.0, 0.0),
+      // Left upper & lower wings
+      ...tagArt(makeArtArcStroke(-0.46, 0.26, 0.44, -0.15 * Math.PI, 1.22 * Math.PI, 22, 0.24, 0.18, 4, 1.05, 0.86), 11, -0.04, 0.04),
+      ...tagArt(makeArtArcStroke(-0.36, -0.34, 0.32, 0.65 * Math.PI, 1.95 * Math.PI, 16, 0.42, 0.16, 4, 0.96, 1.05), 11, -0.04, 0.04),
+      ...tagArt(makeArtNose(-0.48, 0.28, 0.58, 0.04, 5), 11, -0.04, 0.04),
+      // Right upper & lower wings
+      ...tagArt(makeArtArcStroke(0.46, 0.26, 0.44, -0.22 * Math.PI, 1.15 * Math.PI, 22, 0.62, 0.18, 4, 1.05, 0.86), 12, 0.04, 0.04),
+      ...tagArt(makeArtArcStroke(0.36, -0.34, 0.32, -0.95 * Math.PI, 0.35 * Math.PI, 16, 0.80, 0.16, 4, 0.96, 1.05), 12, 0.04, 0.04),
+      ...tagArt(makeArtNose(0.48, 0.28, 0.96, 0.04, 5), 12, 0.04, 0.04),
+    ];
+  },
+  bird() {
+    return [
+      // Streamlined bird body, head, beak & fanned tail
+      ...tagArt(makeArtArcStroke(0.0, -0.06, 0.26, 0, Math.PI * 2, 18, 0.00, 0.14, 4, 1.35, 0.58), 3, 0.0, 0.0),
+      ...tagArt(makeArtLineStroke(0.32, -0.02, 0.58, 0.04, 6, 0.14, 0.06, 4), 3, 0.0, 0.0),
+      ...tagArt(makeArtLineStroke(-0.32, -0.06, -0.78, 0.12, 10, 0.20, 0.08, 4), 3, 0.0, 0.0),
+      ...tagArt(makeArtLineStroke(-0.32, -0.10, -0.76, -0.18, 10, 0.28, 0.08, 4), 3, 0.0, 0.0),
+      // Left sweeping wing
+      ...tagArt(makeArtArcStroke(-0.18, 0.34, 0.56, 0.15 * Math.PI, 0.88 * Math.PI, 22, 0.36, 0.22, 4, 1.18, 0.82), 11, -0.06, 0.08),
+      ...tagArt(makeArtLineStroke(-0.74, 0.54, -0.12, 0.08, 12, 0.58, 0.10, 4), 11, -0.06, 0.08),
+      // Right sweeping wing
+      ...tagArt(makeArtArcStroke(0.18, 0.34, 0.56, 0.12 * Math.PI, 0.85 * Math.PI, 22, 0.68, 0.22, 4, 1.18, 0.82), 12, 0.06, 0.08),
+      ...tagArt(makeArtLineStroke(0.74, 0.54, 0.12, 0.08, 12, 0.90, 0.10, 4), 12, 0.06, 0.08),
+    ];
+  },
+  deer() {
+    return [
+      // Back, chest & belly
+      ...tagArt(makeArtLineStroke(-0.46, 0.02, 0.24, 0.06, 16, 0.00, 0.12, 4), 3, 0.0, -0.25),
+      ...tagArt(makeArtLineStroke(-0.42, -0.24, 0.22, -0.22, 14, 0.12, 0.10, 4), 3, 0.0, -0.25),
+      // 4 slender legs
+      ...tagArt(makeArtLineStroke(-0.40, -0.18, -0.48, -0.78, 10, 0.22, 0.06, 4), 3, 0.0, -0.25),
+      ...tagArt(makeArtLineStroke(-0.26, -0.22, -0.22, -0.78, 10, 0.28, 0.06, 4), 3, 0.0, -0.25),
+      ...tagArt(makeArtLineStroke(0.14, -0.22, 0.10, -0.78, 10, 0.34, 0.06, 4), 3, 0.0, -0.25),
+      ...tagArt(makeArtLineStroke(0.24, -0.18, 0.34, -0.78, 10, 0.40, 0.06, 4), 3, 0.0, -0.25),
+      // Fluffy short tail
+      ...tagArt(makeArtLineStroke(-0.46, 0.04, -0.66, 0.18, 7, 0.46, 0.05, 4), 14, -0.46, 0.04),
+      // Neck, head, snout, ear & branching antlers
+      ...tagArt(makeArtLineStroke(0.20, 0.04, 0.34, 0.44, 10, 0.51, 0.08, 4), 13, 0.22, 0.05),
+      ...tagArt(makeArtArcStroke(0.42, 0.44, 0.15, 0, Math.PI * 2, 12, 0.59, 0.08, 4, 1.35, 0.78), 13, 0.22, 0.05),
+      ...tagArt(makeArtLineStroke(0.32, 0.54, 0.20, 0.68, 5, 0.67, 0.04, 4), 13, 0.22, 0.05),
+      ...tagArt(makeArtLineStroke(0.36, 0.56, 0.28, 0.98, 9, 0.71, 0.07, 4), 13, 0.22, 0.05),
+      ...tagArt(makeArtLineStroke(0.32, 0.76, 0.16, 0.88, 5, 0.78, 0.05, 4), 13, 0.22, 0.05),
+      ...tagArt(makeArtLineStroke(0.44, 0.56, 0.54, 0.98, 9, 0.83, 0.08, 4), 13, 0.22, 0.05),
+      ...tagArt(makeArtLineStroke(0.49, 0.76, 0.64, 0.86, 5, 0.91, 0.09, 4), 13, 0.22, 0.05),
+    ];
+  },
   arrow_left() {
     return [
       ...tagArt(makeArtLineStroke(0.86, 0.032, -0.78, 0.032, 24, 0.00, 0.26, 4), 10, 0.0, 0.0),
@@ -260,9 +332,11 @@ const IDLE_ART_SHAPES = {
   },
 };
 export const IDLE_ART_KEYS = Object.keys(IDLE_ART_SHAPES);
-const NON_CIRCULAR_SHAPES = new Set(['arrow_left', 'arrow_right']);
-const NON_SPIN_SHAPES = new Set(['cat', 'arrow_left', 'arrow_right']);
+const NON_CIRCULAR_SHAPES = new Set(['arrow_left', 'arrow_right', 'butterfly', 'bird', 'deer', 'rabbit']);
+const NON_SPIN_SHAPES = new Set(['cat', 'arrow_left', 'arrow_right', 'butterfly', 'bird', 'deer', 'rabbit']);
+export const IDLE_ANIMAL_KEYS = ['butterfly', 'bird', 'deer', 'rabbit'];
 export const IDLE_FACE_KEYS = IDLE_ART_KEYS.filter((k) => !NON_CIRCULAR_SHAPES.has(k));
+export const IDLE_MOUND_STYLES = ['mound', 'nest', 'spiral', 'ripple', 'spire'];
 const IDLE_ART_ANIM_TYPE = {
   smiley: 1,
   wink: 2,
@@ -275,6 +349,10 @@ const IDLE_ART_ANIM_TYPE = {
   sleepy: 8,
   arrow_left: 9,
   arrow_right: 10,
+  butterfly: 11,
+  bird: 12,
+  deer: 13,
+  rabbit: 14,
 };
 
 // Atlas layout: 4 columns x 2 rows of 256px tiles (1024x512). Shared with shared/trails.js.
@@ -301,7 +379,10 @@ function mulberry32(seed) {
  * The silhouette alpha is blurred (soft pigment edge) and the shaders resolve it with
  * smoothstep + alpha-to-coverage instead of a hard discard, which removes the jagged "cut-out" look.
  */
+let sharedLeafAtlasTex = null;
+
 export function makeBotanicalLeafAtlas() {
+  if (sharedLeafAtlasTex) return sharedLeafAtlasTex;
   const tile = 256;
   const W = tile * LEAF_ATLAS_COLS;
   const H = tile * LEAF_ATLAS_ROWS;
@@ -613,6 +694,7 @@ export function makeBotanicalLeafAtlas() {
   tex.generateMipmaps = true;
   tex.anisotropy = 4;
   tex.needsUpdate = true;
+  sharedLeafAtlasTex = tex;
   return tex;
 }
 
@@ -638,6 +720,8 @@ const LEAF_SPIRIT_VERT = /* glsl */ `
   attribute vec4 aLeafPile;    // x: pileRNorm, y: pileAngle, z: pileLayerDepth, w: settleOrder
   attribute vec4 aLeafMeta;    // x: role (0..3), y: wakeT (0..1), z: orbitTilt, w: sizeSeed (0..1)
   attribute vec4 aArtTarget;   // x,y: 2D shape coords (-1..1), z: order (0..1), w: 0=none, 1=outline, 2=eye, 3=mouth
+  attribute vec4 aPhysOffset;  // xyz: local 3D physics displacement, w: disturbed amount 0..1
+  attribute vec4 aPhysRot;     // xyz: 3D tumble euler (pitch, yaw, roll), w: airborne 0..1
   attribute float aLeafIdx;
   attribute vec3 aColLight;
   attribute vec3 aColMid;
@@ -648,6 +732,9 @@ const LEAF_SPIRIT_VERT = /* glsl */ `
   uniform float uAssemble;
   uniform float uIdlePile;
   uniform float uPileHeight;
+  uniform float uPileStyleA;
+  uniform float uPileStyleB;
+  uniform float uPileStyleBlend;
   uniform float uIdleStir;
   uniform float uGust;
   uniform float uActiveCount;   // continuous: leaves fade in/out instead of popping
@@ -914,20 +1001,75 @@ const LEAF_SPIRIT_VERT = /* glsl */ `
     spiritPos.xz += spillDir * spillAmt * (0.48 + 0.32 * abs(aLeafOrbit.z));
     spiritPos.y = mix(spiritPos.y, 0.024 + fract(vPhase * 3.13) * 0.065, clamp(spillAmt * 0.95, 0.0, 0.95));
 
-    // 2. Dense Gravity-Settled Multi-Lobe Idle Leaf Mound
+    // 2. Dense Gravity-Settled Multi-Lobe Idle Leaf Mound (5 morphable idle mound styles)
     float pr = aLeafPile.x;
     float pa = aLeafPile.y;
     float layerDepth = aLeafPile.z;
     float lobe = 1.0 + 0.11 * sin(pa * 3.0 + 0.7) + 0.07 * cos(pa * 5.0 - 1.2) + 0.04 * sin(pa * 2.0 + 2.1);
-    float maxR = 0.50 * uMassScale;
-    float rBase = (0.02 + pow(pr, 0.92) * maxR * lobe) * mix(0.84, 1.02, layerDepth);
+    float baseMaxR = 0.50 * uMassScale;
     float moundH = uPileHeight * 0.84 * uMassScale * (0.94 + 0.10 * lobe);
-    float cBell = cos(1.5707963 * clamp(pr, 0.0, 1.0));
-    float ySurf = 0.015 + cBell * cBell * moundH;
-    float pileY = max(0.015, mix(0.015, ySurf, mix(0.30, 1.0, layerDepth)));
+
+    // Style A & B evaluation for smooth style morphing
+    vec3 pilePosA = vec3(0.0);
+    vec3 pilePosB = vec3(0.0);
+    float slopeA = 0.0;
+    float slopeB = 0.0;
+    for (int sp = 0; sp < 2; sp++) {
+      float st = sp == 0 ? uPileStyleA : uPileStyleB;
+      float sR = baseMaxR;
+      float sAng = pa;
+      float sH = moundH;
+      float sSlope = 0.0;
+      float cBell = cos(1.5707963 * clamp(pr, 0.0, 1.0));
+      float ySurf = 0.015 + cBell * cBell * sH;
+      if (st > 0.5 && st < 1.5) {
+        // 1: nest (hollowed cozy bowl in center, raised leafy rim)
+        sR = baseMaxR * 1.18;
+        float rim = smoothstep(0.18, 0.62, pr) * (1.0 - smoothstep(0.68, 1.0, pr));
+        ySurf = 0.015 + (0.20 + 0.82 * rim) * sH;
+        sSlope = (pr < 0.55 ? -0.8 : 1.1) * (1.5707963 * sH / max(0.15, sR));
+      } else if (st >= 1.5 && st < 2.5) {
+        // 2: spiral (swirling floral rosette mat)
+        sR = baseMaxR * 1.28;
+        sAng = pa + (1.0 - pr) * 2.4 + sin(uFlutterPhase * 0.5 + pr * 4.0) * 0.12;
+        float petal = 0.55 + 0.45 * sin(pa * 3.0 + pr * 7.5);
+        ySurf = 0.015 + cBell * (0.48 + 0.44 * petal) * sH;
+        sSlope = (1.5707963 * sH * 0.65 / max(0.15, sR)) * sin(3.14159265 * clamp(pr, 0.0, 1.0));
+      } else if (st >= 2.5 && st < 3.5) {
+        // 3: ripple (wide gentle concentric meadow wave)
+        sR = baseMaxR * 1.44;
+        float wave = 0.5 + 0.5 * sin(pr * 12.0 - uFlutterPhase * 1.3);
+        ySurf = 0.015 + (0.16 + 0.34 * wave) * (1.0 - pr * 0.55) * sH;
+        sSlope = 0.45 * cos(pr * 12.0 - uFlutterPhase * 1.3) * (sH / max(0.2, sR));
+      } else if (st >= 3.5) {
+        // 4: spire (tall narrow leaf bud tower)
+        sR = baseMaxR * 0.70;
+        sAng = pa + pr * 1.4;
+        float bud = pow(max(0.0, 1.0 - pr), 1.35);
+        ySurf = 0.015 + bud * sH * 1.62;
+        sSlope = (2.1 * sH / max(0.12, sR)) * (1.0 - 0.3 * pr);
+      } else {
+        sSlope = (1.5707963 * sH / max(0.15, sR)) * sin(3.14159265 * clamp(pr, 0.0, 1.0)) * 0.88;
+      }
+      float rBase = (0.02 + pow(pr, 0.92) * sR * lobe) * mix(0.84, 1.02, layerDepth);
+      float py = max(0.015, mix(0.015, ySurf, mix(0.30, 1.0, layerDepth)));
+      vec3 pp = vec3(cos(sAng) * rBase, py, sin(sAng) * rBase);
+      if (sp == 0) { pilePosA = pp; slopeA = sSlope; }
+      else { pilePosB = pp; slopeB = sSlope; }
+    }
+
+    float maxR = baseMaxR * mix(1.0, 1.15, step(0.5, uPileStyleB) * (1.0 - step(3.5, uPileStyleB)));
     float rustle = (sin(uFlutterPhase * 1.05 + vPhase * 9.0) * 0.005 + uGust * 0.028 * (1.0 - pr * 0.4)) * layerDepth;
-    vec3 pilePos = vec3(cos(pa) * rBase, pileY + rustle, sin(pa) * rBase);
+    vec3 pilePos = mix(pilePosA, pilePosB, clamp(uPileStyleBlend, 0.0, 1.0));
+    float slope = mix(slopeA, slopeB, clamp(uPileStyleBlend, 0.0, 1.0));
+    float rBase = length(pilePos.xz);
+    pilePos.y += rustle;
     pilePos.xz += uGustDir * uGust * 0.035 * (1.0 - pr);
+    float physAmt = clamp(aPhysOffset.w, 0.0, 1.0);
+    if (physAmt > 0.0005) {
+      pilePos += aPhysOffset.xyz;
+      pilePos.y = max(0.015, pilePos.y);
+    }
 
     // Very subtle occasional stir on just ~4% of outer leaves so the mound stays calm & grounded
     float isIdleScout = step(0.96, fract(vPhase * 17.3));
@@ -999,9 +1141,8 @@ const LEAF_SPIRIT_VERT = /* glsl */ `
     }
 
     // 4. Orientation: exact tangent-plane mound frame + weather-vaning airflow frame (zero self-spin!)
-    vec3 eR = vec3(cos(pa), 0.0, sin(pa));
-    vec3 eT = vec3(-sin(pa), 0.0, cos(pa));
-    float slope = (1.5707963 * moundH / max(0.15, maxR)) * sin(3.14159265 * clamp(pr, 0.0, 1.0)) * 0.88;
+    vec3 eR = normalize(vec3(pilePos.x, 0.0, pilePos.z) + vec3(cos(pa), 0.0, sin(pa)) * 0.02);
+    vec3 eT = vec3(-eR.z, 0.0, eR.x);
     vec3 moundN = normalize(vec3(eR.x * slope, 1.0, eR.z * slope));
     vec3 downSlope = normalize(cross(moundN, eT));
     float inPlaneAng = (fract(vPhase * 13.7) - 0.5) * 6.2831 + stirLoop * 1.1;
@@ -1012,6 +1153,12 @@ const LEAF_SPIRIT_VERT = /* glsl */ `
     vec3 pN = normalize(moundN + pX * jX + pY * jY);
     pX = normalize(pX - pN * dot(pX, pN));
     pY = cross(pN, pX);
+    if (physAmt > 0.0005) {
+      mat3 physR = rotY(aPhysRot.y) * rotX(aPhysRot.x) * rotZ(aPhysRot.z);
+      pX = normalize(physR * pX);
+      pY = normalize(physR * pY);
+      pN = normalize(physR * pN);
+    }
 
     // Calm horizontal hover direction matching resting orientation (prevents twist when stopping/settling)
     vec3 calmX = normalize(vec3(pX.x, 0.0, pX.z) + vec3(0.001, 0.0, 0.0));
@@ -1089,8 +1236,9 @@ const LEAF_SPIRIT_VERT = /* glsl */ `
     vec3 shellN = normalize(mix(outDir + vec3(0.0, 0.05, 0.0), vec3(formPos.x, 0.72, formPos.z), pileEase) + vec3(0.0, 0.02, 0.0));
     vec3 blendedN = normalize(mix(localN, shellN, 0.44));
 
-    // Rich 3D layer & crevice occlusion + directional volume self-shadow + inner firefly-lantern warmth
-    float pileAO = mix(0.24, 1.0, aLeafPile.z) * (0.76 + 0.24 * aLeafPile.x);
+    // Rich 3D layer & crevice occlusion + grounded contact AO + directional volume self-shadow
+    float baseAO = mix(0.68, 1.0, smoothstep(0.015, 0.19, centerPos.y));
+    float pileAO = mix(0.24, 1.0, aLeafPile.z) * (0.76 + 0.24 * aLeafPile.x) * baseAO;
     float airVertAO = smoothstep(-0.28, 0.24, (spiritPos.y - spinePt.y) / max(0.15, uMassScale));
     float airAO = mix(0.38, 1.0, vCoreDepth) * mix(0.60, 1.04, airVertAO);
     vShadowAO = clamp(mix(airAO, pileAO, pileEase), 0.20, 1.04);
@@ -1136,6 +1284,8 @@ const ART_LEAF_VERT = /* glsl */ `
   uniform float uArtAnimType;
   uniform float uArtHoldTime;
   uniform float uArtHoldAmt;
+  uniform vec3 uArtPokePos;
+  uniform float uArtPokeAmt;
   uniform vec2 uAtlasGrid;
   uniform vec3 uSunDir;
   uniform vec3 uCorePos;
@@ -1373,17 +1523,60 @@ const ART_LEAF_VERT = /* glsl */ `
         if (animGrp > 9.5) {
           artPlaceXY.x -= (0.5 + 0.5 * sin(ht * 3.8)) * 0.10 * holdW;
         }
-      } else {
+      } else if (uArtAnimType < 10.5) {
         // 10: arrow_right (beckoning right pulse)
         if (animGrp > 9.5) {
           artPlaceXY.x += (0.5 + 0.5 * sin(ht * 3.8)) * 0.10 * holdW;
         }
+      } else if (uArtAnimType < 11.5) {
+        // 11: butterfly (3D wing flutter + figure-8 hover)
+        float flap = sin(ht * 6.2) * holdW;
+        if (animGrp > 10.5 && animGrp < 11.5) {
+          vec2 d = artPlaceXY - piv;
+          d.x *= 1.0 - abs(flap) * 0.34;
+          d.y += flap * 0.11 * abs(d.x);
+          artPlaceXY = piv + d;
+        } else if (animGrp > 11.5 && animGrp < 12.5) {
+          vec2 d = artPlaceXY - piv;
+          d.x *= 1.0 - abs(flap) * 0.34;
+          d.y += flap * 0.11 * abs(d.x);
+          artPlaceXY = piv + d;
+        }
+        artPlaceXY.x += sin(ht * 1.8) * 0.13 * holdW;
+        artPlaceXY.y += sin(ht * 3.6) * 0.07 * holdW;
+      } else if (uArtAnimType < 12.5) {
+        // 12: bird (soaring wing beats + circling flight)
+        float flap = sin(ht * 5.2) * holdW;
+        if (animGrp > 10.5 && animGrp < 12.5) {
+          vec2 d = artPlaceXY - piv;
+          d.y += flap * 0.24 * clamp(abs(d.x) * 1.4, 0.0, 1.0);
+          artPlaceXY = piv + d;
+        }
+        artPlaceXY.x += sin(ht * 1.7) * 0.22 * holdW;
+        artPlaceXY.y += (cos(ht * 3.4) * 0.06 - flap * 0.03) * holdW;
+      } else if (uArtAnimType < 13.5) {
+        // 13: deer (gentle head/antler tilt listening + brisk tail wag)
+        if (animGrp > 12.5 && animGrp < 13.5) {
+          float nod = sin(ht * 2.1) * 0.11 * holdW;
+          artPlaceXY = piv + rot2D(artPlaceXY - piv, nod);
+        } else if (animGrp > 13.5) {
+          float wag = sin(ht * 7.2) * 0.24 * holdW;
+          artPlaceXY = piv + rot2D(artPlaceXY - piv, wag);
+        }
+      } else {
+        // 14: rabbit (ear twitch + cute gentle hop)
+        if (animGrp > 13.5) {
+          float tw = sin(ht * 4.8) * 0.14 * holdW;
+          artPlaceXY = piv + rot2D(artPlaceXY - piv, tw);
+        }
+        float hop = max(0.0, sin(ht * 4.2)) * 0.11 * holdW;
+        artPlaceXY.y += hop;
       }
     }
 
     float moundH = uPileHeight * 0.84 * uMassScale;
     float artRad = 0.68 * uMassScale;
-    vec3 artCenter = vec3(0.0, moundH + artRad + 0.10 * uMassScale, 0.0);
+    vec3 artCenter = vec3(0.0, moundH + artRad + 0.36 * uMassScale, 0.0);
 
     float swayX = sin(uArtPhase * 1.15) * 0.040 + sin(uArtPhase * 0.62 + 1.1) * 0.018;
     float swayY = sin(uArtPhase * 0.85 + 0.7) * 0.024;
@@ -1397,6 +1590,17 @@ const ART_LEAF_VERT = /* glsl */ `
       + artUp * (artPlaceXY.y * artRad + swayY + cos(uFlutterPhase * 1.2 + vPhase * 7.0) * 0.006)
       + artFwd * (layerZ + swayZ)
       + flightArc;
+
+    if (uArtPokeAmt > 0.002) {
+      vec3 dP = artTargetPos - uArtPokePos;
+      float distP = length(dP);
+      float pokeW = (1.0 - smoothstep(0.04, 0.44 * uMassScale, distP)) * uArtPokeAmt * holdW;
+      if (pokeW > 0.001) {
+        vec3 pushP = distP > 0.005 ? normalize(dP) : vec3(0.0, -1.0, 0.0);
+        artTargetPos += pushP * pokeW * 0.20 * uMassScale;
+        artTargetPos.y -= pokeW * 0.30 * uMassScale;
+      }
+    }
 
     vec3 centerPos = mix(startPos, artTargetPos, artW);
 
@@ -1541,14 +1745,26 @@ const LEAF_SPIRIT_FRAG = /* glsl */ `
     col = mix(col, col * vec3(1.20, 1.04, 0.60), clamp(vWarm * uVariance, 0.0, 1.0) * 0.85);
     col = mix(col, col * vec3(0.84, 1.00, 1.12), max(-vTint, 0.0) * 0.26 * uVariance);
 
+    // Cool sky fill on shadowed upward faces + subtle warm meadow ground bounce on undersides
+    float skyFill = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
+    col += vColMid * vec3(0.62, 0.80, 1.04) * skyFill * (1.0 - wrapNdl) * 0.16 * (1.0 - uNightMix);
+    float groundBounce = clamp(-N.y, 0.0, 1.0);
+    col += vec3(0.24, 0.34, 0.14) * groundBounce * (0.45 + 0.55 * vShadowAO) * 0.16 * (1.0 - uNightMix);
+
     // Back-lit translucency: leaves glow when the sun is behind them
     float back = pow(clamp(-dot(V, L), 0.0, 1.0), 1.6);
     float facing = abs(dot(N, L));
     float trans = back * facing;
     col += vColLight * vec3(1.0, 0.98, 0.58) * trans * (0.30 + 0.16 * vCoreDepth) * (1.0 - uNightMix);
 
+    // Delicate leaf-cuticle satin highlight & sunlit grazing rim separation (headroom-aware so pale Blossom/Snow petals don't blow out)
+    float lumBase = dot(col, vec3(0.299, 0.587, 0.114));
+    float headRoom = 1.0 - smoothstep(0.55, 0.98, lumBase) * 0.68;
+    vec3 H = normalize(L + V);
+    float sheen = pow(max(0.0, dot(N, H)), 16.0) * smoothstep(0.40, 0.95, lit) * mix(0.65, 1.0, tex.b);
+    col += vec3(1.0, 0.98, 0.86) * sheen * 0.14 * headRoom * (1.0 - uNightMix);
     float rim = pow(1.0 - abs(dot(N, V)), 2.2) * smoothstep(0.42, 0.92, lit);
-    col += vColLight * rim * 0.16;
+    col += vColLight * rim * 0.18 * headRoom;
 
     // Pigment pooling at the rim for crisp painted leaf overlap
     float edge = 1.0 - smoothstep(0.52, 0.94, tex.a);
@@ -1572,8 +1788,8 @@ const LEAF_SPIRIT_FRAG = /* glsl */ `
     col = mix(col, nightCol, uNightMix * 0.76);
 
     // Warm golden inner glow from the firefly-swarm lantern flying inside Konoha's body
-    float lanternStrength = uLanternGlow * mix(0.22, 0.95, uNightMix);
-    col += vec3(1.0, 0.76, 0.30) * vInnerGlow * lanternStrength * (0.55 + 0.45 * (1.0 - tex.b));
+    float lanternStrength = uLanternGlow * mix(0.14, 0.95, uNightMix);
+    col += vec3(1.0, 0.76, 0.30) * vInnerGlow * lanternStrength * (0.55 + 0.45 * (1.0 - tex.b)) * mix(headRoom, 1.0, uNightMix);
 
     // Night: subtle bioluminescent vein shimmer
     float veinI = smoothstep(0.05, 0.26, 1.0 - tex.b);
@@ -2020,12 +2236,33 @@ export function createKonoha(options = {}) {
   const attrLeafIdx = new THREE.InstancedBufferAttribute(aLeafIdx, 1);
   const attrArtTarget = new THREE.InstancedBufferAttribute(aArtTarget, 4);
 
+  const aPhysOffset = new Float32Array(MAX_LEAVES * 4);
+  const aPhysRot = new Float32Array(MAX_LEAVES * 4);
+  const attrPhysOffset = new THREE.InstancedBufferAttribute(aPhysOffset, 4);
+  const attrPhysRot = new THREE.InstancedBufferAttribute(aPhysRot, 4);
+  attrPhysOffset.setUsage(THREE.DynamicDrawUsage);
+  attrPhysRot.setUsage(THREE.DynamicDrawUsage);
+
+  const leafLobe = new Float32Array(MAX_LEAVES);
+  const leafPrPow = new Float32Array(MAX_LEAVES);
+  const leafSeed = new Float32Array(MAX_LEAVES);
+  for (let i = 0; i < MAX_LEAVES; i++) {
+    const i4 = i * 4;
+    const pr = aLeafPile[i4 + 0];
+    const pa = aLeafPile[i4 + 1];
+    leafLobe[i] = 1.0 + 0.11 * Math.sin(pa * 3.0 + 0.7) + 0.07 * Math.cos(pa * 5.0 - 1.2) + 0.04 * Math.sin(pa * 2.0 + 2.1);
+    leafPrPow[i] = Math.pow(pr, 0.92);
+    leafSeed[i] = aLeafOrbit[i4 + 3];
+  }
+
   instGeo.setAttribute('aLeafOrbit', new THREE.InstancedBufferAttribute(aLeafOrbit, 4));
   instGeo.setAttribute('aLeafProps', new THREE.InstancedBufferAttribute(aLeafProps, 4));
   instGeo.setAttribute('aLeafStyle', new THREE.InstancedBufferAttribute(aLeafStyle, 4));
   instGeo.setAttribute('aLeafPile', new THREE.InstancedBufferAttribute(aLeafPile, 4));
   instGeo.setAttribute('aLeafMeta', new THREE.InstancedBufferAttribute(aLeafMeta, 4));
   instGeo.setAttribute('aArtTarget', attrArtTarget);
+  instGeo.setAttribute('aPhysOffset', attrPhysOffset);
+  instGeo.setAttribute('aPhysRot', attrPhysRot);
   instGeo.setAttribute('aLeafIdx', attrLeafIdx);
   instGeo.setAttribute('aColLight', attrColL);
   instGeo.setAttribute('aColMid', attrColM);
@@ -2065,6 +2302,9 @@ export function createKonoha(options = {}) {
       uAssemble: { value: 1 },
       uIdlePile: { value: 0 },
       uPileHeight: { value: config.pileHeight },
+      uPileStyleA: { value: 0 },
+      uPileStyleB: { value: 0 },
+      uPileStyleBlend: { value: 1 },
       uIdleStir: { value: 0 },
       uGust: { value: 0 },
       uGustDir: { value: new THREE.Vector2(1, 0) },
@@ -2095,6 +2335,8 @@ export function createKonoha(options = {}) {
       uArtAnimType: { value: 0 },
       uArtHoldTime: { value: 0 },
       uArtHoldAmt: { value: 0 },
+      uArtPokePos: { value: new THREE.Vector3() },
+      uArtPokeAmt: { value: 0 },
       uBoost: { value: 0 },
       uBoostSpinPhase: { value: 0 },
       uWakePts: { value: wakeLocal },
@@ -2452,6 +2694,7 @@ export function createKonoha(options = {}) {
   group.add(motes);
 
   // ---- State & Damped Springs ----
+  let assembleHolding = false;
   let assembleProg = 0;
   let assembleTime = 0;
   const ASSEMBLE_DUR = 1.65;
@@ -2535,6 +2778,32 @@ export function createKonoha(options = {}) {
   let artHoldTime = 0;
   let artHoldAmt = 0;
   let artBuildDur = 3.2;
+  let pileStylePref = 'random';
+  let pileStyleA = 0;
+  let pileStyleB = 0;
+  let pileStyleBlend = 1;
+  let nextPileShift = 11.0;
+  let prevIdlePile = 0;
+  let lastMassScale = 1.0;
+  const pVx = new Float32Array(MAX_LEAVES);
+  const pVy = new Float32Array(MAX_LEAVES);
+  const pVz = new Float32Array(MAX_LEAVES);
+  const pAvx = new Float32Array(MAX_LEAVES);
+  const pAvy = new Float32Array(MAX_LEAVES);
+  const pAvz = new Float32Array(MAX_LEAVES);
+  const pHold = new Float32Array(MAX_LEAVES);
+  const pActive = new Uint8Array(MAX_LEAVES);
+  let anyPhysActive = false;
+  let physDisturbedCount = 0;
+  let physCoreRatio = 0;
+  let physPeak = 0;
+  let localColliders = [];
+  const _baseOut = [0, 0, 0];
+  let colorRevision = 1;
+  let artPokeX = 0;
+  let artPokeY = 0;
+  let artPokeZ = 0;
+  let artPokeAmt = 0;
   const lastCamPos = new THREE.Vector3(0, 2, 4);
   const ART_HOLD_DUR = 5.5;
   const ART_RELEASE_DUR = 1.45;
@@ -2852,6 +3121,7 @@ export function createKonoha(options = {}) {
     attrColM.needsUpdate = true;
     attrColS.needsUpdate = true;
     pileShadowMat.uniforms.uShadowCol.value.copy(cS);
+    colorRevision++;
   }
 
   function paintLeafSlot(palKey, slotIdx) {
@@ -2877,6 +3147,35 @@ export function createKonoha(options = {}) {
 
   function applyManualColors() {
     setAllLeafColors(config.leafLight, config.leafMid, config.leafShadow);
+  }
+
+  function sampleAbsorbedLeafColors(count = 3, seedOffset = 0) {
+    const out = [];
+    const n = activeOrder.length;
+    if (n <= 0) {
+      const fL = new THREE.Color(config.leafLight);
+      const fM = new THREE.Color(config.leafMid);
+      const fS = new THREE.Color(config.leafShadow);
+      for (let k = 0; k < count; k++) {
+        out.push({
+          light: [fL.r, fL.g, fL.b],
+          mid: [fM.r, fM.g, fM.b],
+          shadow: [fS.r, fS.g, fS.b],
+        });
+      }
+      return out;
+    }
+    for (let k = 0; k < count; k++) {
+      const pos = (n - 1 - ((seedOffset * 17 + Math.floor((k / Math.max(1, count)) * n)) % n) + n) % n;
+      const slot = activeOrder[pos];
+      const s3 = slot * 3;
+      out.push({
+        light: [aColLight[s3 + 0], aColLight[s3 + 1], aColLight[s3 + 2]],
+        mid: [aColMid[s3 + 0], aColMid[s3 + 1], aColMid[s3 + 2]],
+        shadow: [aColShadow[s3 + 0], aColShadow[s3 + 1], aColShadow[s3 + 2]],
+      });
+    }
+    return out;
   }
 
   function assignIdleArtLeaves(shapeName = 'smiley') {
@@ -3053,6 +3352,7 @@ export function createKonoha(options = {}) {
   }
 
   function triggerAssemble() {
+    assembleHolding = false;
     assembleProg = 0;
     assembleTime = 0;
     idlePile = 0;
@@ -3097,6 +3397,510 @@ export function createKonoha(options = {}) {
     gustDirX = Math.cos(a);
     gustDirZ = Math.sin(a);
     gustKick = Math.max(gustKick, strength);
+  }
+
+  function setPileStyle(styleName = 'random', snap = false) {
+    if (!styleName || styleName === 'random') {
+      pileStylePref = 'random';
+      const others = [0, 1, 2, 3, 4].filter((i) => i !== pileStyleB);
+      const next = others[Math.floor(Math.random() * others.length)];
+      pileStyleA = pileStyleB;
+      pileStyleB = next;
+    } else {
+      const idx = IDLE_MOUND_STYLES.indexOf(styleName);
+      if (idx < 0) return;
+      pileStylePref = styleName;
+      pileStyleA = pileStyleB;
+      pileStyleB = idx;
+    }
+    pileStyleBlend = snap ? 1 : 0;
+    if (snap) pileStyleA = pileStyleB;
+  }
+
+  function triggerPileStyle(styleName = 'random') {
+    forcePile = true;
+    setPileStyle(styleName, false);
+    moteBoost = Math.max(moteBoost, 0.45);
+  }
+
+  function evalSinglePileHeight(styleIdx, pr) {
+    const moundH = config.pileHeight * 0.84 * lastMassScale;
+    const cBell = Math.cos(Math.PI * 0.5 * Math.min(1, Math.max(0, pr)));
+    if (styleIdx === 1) {
+      const rim = THREE.MathUtils.smoothstep(pr, 0.18, 0.62) * (1 - THREE.MathUtils.smoothstep(pr, 0.68, 1.0));
+      return (0.015 + (0.20 + 0.82 * rim) * moundH);
+    }
+    if (styleIdx === 2) {
+      return 0.015 + cBell * 0.72 * moundH;
+    }
+    if (styleIdx === 3) {
+      return 0.015 + 0.34 * (1 - pr * 0.55) * moundH;
+    }
+    if (styleIdx === 4) {
+      return 0.015 + Math.pow(Math.max(0, 1 - pr), 1.35) * moundH * 1.62;
+    }
+    return 0.015 + cBell * cBell * moundH;
+  }
+
+  function getMoundHeightAt(worldDist = 0) {
+    if (idlePile < 0.35 || danceAmt > 0.20) return 0;
+    const localDist = worldDist * invWorldScale;
+    const maxR = Math.max(0.2, 0.50 * lastMassScale);
+    const pr = Math.min(1, Math.max(0, localDist / maxR));
+    const hA = evalSinglePileHeight(pileStyleA, pr);
+    const hB = evalSinglePileHeight(pileStyleB, pr);
+    return THREE.MathUtils.lerp(hA, hB, pileStyleBlend) * idlePile * worldScale;
+  }
+
+  function evalLeafPileBase(i, styleA, styleB, blend, massScale, pileH, out) {
+    const i4 = i * 4;
+    const pr = aLeafPile[i4 + 0];
+    const pa = aLeafPile[i4 + 1];
+    const layerDepth = aLeafPile[i4 + 2];
+    const lobe = leafLobe[i];
+    const prPow = leafPrPow[i];
+    const baseMaxR = 0.50 * massScale;
+    const moundH = pileH * 0.84 * massScale * (0.94 + 0.10 * lobe);
+    const prC = Math.min(1, Math.max(0, pr));
+    const cBell = Math.cos(1.5707963 * prC);
+    const layerYMix = 0.30 + 0.70 * layerDepth;
+    const layerRMul = 0.84 + 0.18 * layerDepth;
+
+    let ax = 0, ay = 0, az = 0;
+    let bx = 0, by = 0, bz = 0;
+    for (let sp = 0; sp < 2; sp++) {
+      const st = sp === 0 ? styleA : styleB;
+      let sR = baseMaxR;
+      let sAng = pa;
+      let ySurf = 0.015 + cBell * cBell * moundH;
+      if (st === 1) {
+        sR = baseMaxR * 1.18;
+        const rim = THREE.MathUtils.smoothstep(pr, 0.18, 0.62) * (1 - THREE.MathUtils.smoothstep(pr, 0.68, 1.0));
+        ySurf = 0.015 + (0.20 + 0.82 * rim) * moundH;
+      } else if (st === 2) {
+        sR = baseMaxR * 1.28;
+        sAng = pa + (1 - pr) * 2.4 + Math.sin(flutterPhase * 0.5 + pr * 4.0) * 0.12;
+        const petal = 0.55 + 0.45 * Math.sin(pa * 3.0 + pr * 7.5);
+        ySurf = 0.015 + cBell * (0.48 + 0.44 * petal) * moundH;
+      } else if (st === 3) {
+        sR = baseMaxR * 1.44;
+        const wave = 0.5 + 0.5 * Math.sin(pr * 12.0 - flutterPhase * 1.3);
+        ySurf = 0.015 + (0.16 + 0.34 * wave) * (1 - pr * 0.55) * moundH;
+      } else if (st === 4) {
+        sR = baseMaxR * 0.70;
+        sAng = pa + pr * 1.4;
+        const bud = Math.pow(Math.max(0, 1 - pr), 1.35);
+        ySurf = 0.015 + bud * moundH * 1.62;
+      }
+      const rBase = (0.02 + prPow * sR * lobe) * layerRMul;
+      const py = Math.max(0.015, 0.015 + (ySurf - 0.015) * layerYMix);
+      const px = Math.cos(sAng) * rBase;
+      const pz = Math.sin(sAng) * rBase;
+      if (sp === 0) { ax = px; ay = py; az = pz; }
+      else { bx = px; by = py; bz = pz; }
+    }
+    const bl = Math.max(0, Math.min(1, blend));
+    out[0] = ax + (bx - ax) * bl;
+    out[1] = ay + (by - ay) * bl;
+    out[2] = az + (bz - az) * bl;
+  }
+
+  function clearLeafPhysics() {
+    aPhysOffset.fill(0);
+    aPhysRot.fill(0);
+    pVx.fill(0); pVy.fill(0); pVz.fill(0);
+    pAvx.fill(0); pAvy.fill(0); pAvz.fill(0);
+    pHold.fill(0);
+    pActive.fill(0);
+    anyPhysActive = false;
+    physDisturbedCount = 0;
+    physCoreRatio = 0;
+    physPeak = 0;
+    attrPhysOffset.needsUpdate = true;
+    attrPhysRot.needsUpdate = true;
+  }
+
+  function setLeafColliders(colliders) {
+    localColliders.length = 0;
+    if (!colliders || colliders.length === 0) return;
+    const gx = group.position.x;
+    const gy = group.position.y;
+    const gz = group.position.z;
+    for (let i = 0; i < colliders.length; i++) {
+      const c = colliders[i];
+      localColliders.push({
+        x: (c.x - gx) * invWorldScale,
+        y: Math.max(0, (c.y - gy) * invWorldScale),
+        z: (c.z - gz) * invWorldScale,
+        vx: (c.vx || 0) * invWorldScale,
+        vz: (c.vz || 0) * invWorldScale,
+        radius: Math.max(0.10, (c.radius || 0.24) * invWorldScale),
+        height: Math.max(0.18, (c.height || 0.42) * invWorldScale),
+        landImpulse: c.landImpulse || 0,
+        isAirborne: !!c.isAirborne,
+        strength: Math.max(0.05, Math.min(1.0, c.strength ?? 1.0)),
+      });
+    }
+  }
+
+  function updateMoundWade(worldX, worldZ, vx, vz, radius = 0.26, strength = 0) {
+    if (strength > 0.01) {
+      setLeafColliders([{ x: worldX, y: 0, z: worldZ, vx, vz, radius: Math.min(0.32, radius * 0.65), height: 0.42, landImpulse: 0, isAirborne: false }]);
+      moteBoost = Math.max(moteBoost, 0.25 * strength);
+    } else {
+      setLeafColliders([]);
+    }
+  }
+
+  function triggerMoundScatter(worldX, worldZ, vx, vz, strength = 1.0) {
+    updateMoundWade(worldX, worldZ, vx, vz, 0.26, strength);
+  }
+
+  function stepLeafPhysics(dt, massScale, pileH, activeCount) {
+    let nearAnyCollider = false;
+    const checkR = 1.85 * massScale;
+    for (let ci = 0; ci < localColliders.length; ci++) {
+      const col = localColliders[ci];
+      if (Math.hypot(col.x, col.z) < checkR) {
+        nearAnyCollider = true;
+        break;
+      }
+    }
+
+    if (!anyPhysActive && !nearAnyCollider) {
+      physDisturbedCount = 0;
+      physCoreRatio = 0;
+      physPeak = 0;
+      return;
+    }
+
+    const limit = Math.min(MAX_LEAVES, Math.max(MIN_LEAVES, Math.ceil(activeCount)));
+
+    // Smoothly return any displaced leaves when Konoha lifts off or whirlwind dances
+    if (idlePile < 0.45 || danceAmt > 0.25 || assembleProg < 0.90) {
+      const relax = Math.exp(-dt * 8.0);
+      let still = false;
+      for (let i = 0; i < MAX_LEAVES; i++) {
+        if (!pActive[i]) continue;
+        const i4 = i * 4;
+        aPhysOffset[i4 + 0] *= relax;
+        aPhysOffset[i4 + 1] *= relax;
+        aPhysOffset[i4 + 2] *= relax;
+        aPhysOffset[i4 + 3] *= relax;
+        aPhysRot[i4 + 0] *= relax;
+        aPhysRot[i4 + 1] *= relax;
+        aPhysRot[i4 + 2] *= relax;
+        aPhysRot[i4 + 3] *= relax;
+        pVx[i] = pVy[i] = pVz[i] = 0;
+        pAvx[i] = pAvy[i] = pAvz[i] = 0;
+        if (Math.abs(aPhysOffset[i4]) + Math.abs(aPhysOffset[i4 + 1]) + Math.abs(aPhysOffset[i4 + 2]) < 0.002) {
+          aPhysOffset[i4] = aPhysOffset[i4 + 1] = aPhysOffset[i4 + 2] = aPhysOffset[i4 + 3] = 0;
+          aPhysRot[i4] = aPhysRot[i4 + 1] = aPhysRot[i4 + 2] = aPhysRot[i4 + 3] = 0;
+          pActive[i] = 0;
+        } else {
+          still = true;
+        }
+      }
+      anyPhysActive = still;
+      physDisturbedCount = 0;
+      physCoreRatio = 0;
+      physPeak = 0;
+      attrPhysOffset.needsUpdate = true;
+      attrPhysRot.needsUpdate = true;
+      return;
+    }
+
+    const maxScatterR = 1.45 * massScale;
+    let nextAny = false;
+    let dCount = 0;
+    let coreTotal = 0;
+    let coreDisturbed = 0;
+    let peak = 0;
+
+    for (let i = 0; i < MAX_LEAVES; i++) {
+      if (aLeafIdx[i] >= activeCount && !pActive[i]) continue;
+      const i4 = i * 4;
+      const pr = aLeafPile[i4 + 0];
+      const layerDepth = aLeafPile[i4 + 2];
+      const seed = leafSeed[i];
+      const isCore = pr < 0.55;
+      if (isCore) coreTotal++;
+
+      evalLeafPileBase(i, pileStyleA, pileStyleB, pileStyleBlend, massScale, pileH, _baseOut);
+      const bx = _baseOut[0];
+      const by = _baseOut[1];
+      const bz = _baseOut[2];
+
+      let dx = aPhysOffset[i4 + 0];
+      let dy = aPhysOffset[i4 + 1];
+      let dz = aPhysOffset[i4 + 2];
+      let rx = aPhysRot[i4 + 0];
+      let ry = aPhysRot[i4 + 1];
+      let rz = aPhysRot[i4 + 2];
+
+      const lx = bx + dx;
+      const ly = by + dy;
+      const lz = bz + dz;
+      let homeBlocked = false;
+
+      for (let ci = 0; ci < localColliders.length; ci++) {
+        const col = localColliders[ci];
+        const str = col.strength;
+        const colSpd = Math.hypot(col.vx, col.vz);
+        if (str > 0.5 && !col.isAirborne && Math.hypot(bx - col.x, bz - col.z) < col.radius + 0.14 && col.y < by + 0.35) {
+          homeBlocked = true;
+        }
+
+        const rxC = lx - col.x;
+        const rzC = lz - col.z;
+        const d = Math.hypot(rxC, rzC);
+        const jx = rxC + Math.cos(seed * 23.0) * 0.02;
+        const jz = rzC + Math.sin(seed * 23.0) * 0.02;
+        const jLen = Math.hypot(jx, jz) || 0.02;
+        const nx = jx / jLen;
+        const nz = jz / jLen;
+
+        // Case A: Jump landing splash radial burst
+        if (col.landImpulse > 0.15 && d < 0.78 * massScale) {
+          const splashR = 0.78 * massScale;
+          const fall = Math.pow(1 - d / splashR, 1.2) * col.landImpulse * str;
+          pVx[i] += nx * fall * (1.2 + seed * 0.9);
+          pVz[i] += nz * fall * (1.2 + seed * 0.9);
+          pVy[i] += fall * (1.05 + seed * 1.15);
+          pAvx[i] = Math.max(-9, Math.min(9, pAvx[i] + (seed - 0.5) * 9.0 * fall));
+          pAvy[i] = Math.max(-9, Math.min(9, pAvy[i] + Math.sin(seed * 17.0) * 7.0 * fall));
+          pAvz[i] = Math.max(-9, Math.min(9, pAvz[i] + Math.cos(seed * 13.0) * 9.0 * fall));
+          pHold[i] = Math.max(pHold[i], (0.65 + seed * 0.75) * (0.45 + 0.55 * str));
+          pActive[i] = 1;
+        }
+
+        // Case B: Low-flying wing downdraft on top surface leaves
+        if (col.isAirborne) {
+          if (col.y < 0.88 && d < 0.62 * massScale && layerDepth > 0.78) {
+            const draftMask = (1 - d / (0.62 * massScale)) * (1 - Math.max(0, col.y - 0.2) / 0.68) * str;
+            const swirlSpd = 0.45 + colSpd * 0.4;
+            pVx[i] += (nx * 0.75 - nz * 0.35 + col.vx * 0.25) * draftMask * swirlSpd * dt * 2.6;
+            pVz[i] += (nz * 0.75 + nx * 0.35 + col.vz * 0.25) * draftMask * swirlSpd * dt * 2.6;
+            pVy[i] += draftMask * (0.6 + seed * 0.8) * dt * 2.4;
+            pAvx[i] = Math.max(-9, Math.min(9, pAvx[i] + Math.sin(seed * 19.0) * draftMask * dt * 5.0));
+            pAvz[i] = Math.max(-9, Math.min(9, pAvz[i] + Math.cos(seed * 15.0) * draftMask * dt * 5.0));
+            pHold[i] = Math.max(pHold[i], (0.35 + seed * 0.45) * (0.45 + 0.55 * str));
+            pActive[i] = 1;
+          }
+          continue;
+        }
+
+        // Case C: Ground walking/running/wading contact + bow-wave air draft
+        const vProx = (ly >= col.y - 0.06 && ly <= col.y + col.height + 0.12)
+          ? 1.0
+          : Math.max(0, 1 - Math.abs(ly - (col.y + col.height * 0.45)) / 0.28);
+        const hitR = col.radius + 0.06 + 0.09 * str;
+        const draftR = hitR + (0.06 + 0.10 * str) + Math.min(0.20, colSpd * 0.09) * str;
+        if (vProx > 0.01 && d < draftR) {
+          const sp = colSpd > 0.05 ? colSpd : 1.0;
+          const fwdX = colSpd > 0.05 ? col.vx / sp : nx;
+          const fwdZ = colSpd > 0.05 ? col.vz / sp : nz;
+          const sideX = -fwdZ;
+          const sideZ = fwdX;
+          const sProj = rxC * sideX + rzC * sideZ;
+          const smoothSide = sProj / Math.sqrt(sProj * sProj + 0.04);
+
+          if (d < hitR) {
+            const pen = (hitR - d) / hitR;
+            const hitBlend = 1 - Math.exp(-dt * 16.0);
+            const wantVx = (nx * pen * (0.95 + colSpd * 0.65) + sideX * smoothSide * colSpd * 0.55 + col.vx * 0.42) * vProx * str;
+            const wantVz = (nz * pen * (0.95 + colSpd * 0.65) + sideZ * smoothSide * colSpd * 0.55 + col.vz * 0.42) * vProx * str;
+            const wantVy = (colSpd > 0.12 ? pen * Math.min(1.65, 0.25 + colSpd * (0.58 + seed * 0.55)) : pen * 0.12) * vProx * str;
+
+            pVx[i] += (wantVx - pVx[i]) * hitBlend;
+            pVz[i] += (wantVz - pVz[i]) * hitBlend;
+            if (wantVy > pVy[i]) pVy[i] += (wantVy - pVy[i]) * hitBlend;
+
+            // Gentle immediate separation so leaves yield softly out of the body
+            dx += nx * pen * 0.018 * vProx * str;
+            dz += nz * pen * 0.018 * vProx * str;
+
+            const tMul = pen * (0.5 + colSpd * 1.4) * dt * 14.0 * vProx * str;
+            pAvx[i] = Math.max(-9, Math.min(9, pAvx[i] + (seed - 0.5) * 2.2 * tMul));
+            pAvy[i] = Math.max(-9, Math.min(9, pAvy[i] + smoothSide * 1.4 * tMul));
+            pAvz[i] = Math.max(-9, Math.min(9, pAvz[i] + Math.sin(seed * 19.0) * 1.9 * tMul));
+            pHold[i] = Math.max(pHold[i], (0.55 + seed * 0.85) * (0.38 + 0.62 * str));
+            pActive[i] = 1;
+          } else if (colSpd > 0.30) {
+            const dMask = (1 - (d - hitR) / Math.max(0.05, draftR - hitR)) * vProx * str;
+            pVx[i] += (nx * 0.5 + col.vx * 0.25) * dMask * dt * 2.2;
+            pVz[i] += (nz * 0.5 + col.vz * 0.25) * dMask * dt * 2.2;
+            pVy[i] += dMask * colSpd * 0.35 * dt * 2.0;
+            pAvx[i] = Math.max(-9, Math.min(9, pAvx[i] + Math.sin(seed * 19.0) * dMask * dt * 4.0));
+            pHold[i] = Math.max(pHold[i], (0.30 + seed * 0.45) * (0.38 + 0.62 * str));
+            pActive[i] = 1;
+          }
+        }
+      }
+
+      if (!pActive[i]) continue;
+
+      if (homeBlocked) pHold[i] = Math.max(pHold[i], 0.42);
+
+      if (!homeBlocked) {
+        pHold[i] -= dt * (ly > 0.06 ? 0.45 : 1.0);
+      }
+
+      const returning = pHold[i] <= 0 && !homeBlocked;
+      const airborne = ly > 0.026 || pVy[i] > 0.05;
+      if (!returning) {
+        if (airborne) {
+          pVy[i] -= 4.2 * dt;
+          if (pVy[i] < 0) {
+            pVy[i] *= Math.exp(-dt * 3.4);
+            const flPhase = clock * (5.0 + seed * 3.0) + seed * 21.0;
+            const fallSpd = Math.min(1.0, -pVy[i]);
+            pVx[i] += Math.cos(flPhase) * fallSpd * 1.35 * dt;
+            pVz[i] += Math.sin(flPhase * 0.85) * fallSpd * 1.35 * dt;
+            pAvx[i] = Math.max(-9, Math.min(9, pAvx[i] + Math.cos(flPhase) * fallSpd * 4.2 * dt));
+            pAvz[i] = Math.max(-9, Math.min(9, pAvz[i] + Math.sin(flPhase) * fallSpd * 3.8 * dt));
+          }
+          const airD = Math.exp(-dt * 2.2);
+          pVx[i] *= airD;
+          pVz[i] *= airD;
+          const rotD = Math.exp(-dt * 1.9);
+          pAvx[i] *= rotD;
+          pAvy[i] *= rotD;
+          pAvz[i] *= rotD;
+        } else {
+          if (pVy[i] < -0.25) pVy[i] = -pVy[i] * 0.10;
+          else if (pVy[i] < 0) pVy[i] = 0;
+          const gFric = Math.exp(-dt * 8.8);
+          pVx[i] *= gFric;
+          pVz[i] *= gFric;
+          const gRot = Math.exp(-dt * 9.0);
+          pAvx[i] *= gRot;
+          pAvy[i] *= gRot;
+          pAvz[i] *= gRot;
+          const flatEase = Math.exp(-dt * 5.0);
+          rx *= flatEase;
+          rz *= flatEase;
+        }
+      } else {
+        const kHome = 7.2 + seed * 2.4;
+        const swirl = 0.75 * (seed > 0.5 ? 1 : -1);
+        pVx[i] += (-dx * kHome - dz * swirl) * dt;
+        pVz[i] += (-dz * kHome + dx * swirl) * dt;
+        const arcY = Math.min(0.16, Math.hypot(dx, dz) * 0.28);
+        pVy[i] += (arcY - dy) * (kHome * 1.2) * dt;
+
+        const retD = Math.exp(-dt * 4.8);
+        pVx[i] *= retD;
+        pVy[i] *= retD;
+        pVz[i] *= retD;
+
+        pAvx[i] = pAvy[i] = pAvz[i] = 0;
+        const rotEase = Math.exp(-dt * 5.2);
+        rx *= rotEase;
+        ry *= rotEase;
+        rz *= rotEase;
+      }
+
+      dx += pVx[i] * dt;
+      dy += pVy[i] * dt;
+      dz += pVz[i] * dt;
+      if (by + dy < 0.016) dy = 0.016 - by;
+
+      const curX = bx + dx;
+      const curZ = bz + dz;
+      const curR = Math.hypot(curX, curZ);
+      if (curR > maxScatterR) {
+        const s = maxScatterR / curR;
+        dx = curX * s - bx;
+        dz = curZ * s - bz;
+      }
+
+      rx += pAvx[i] * dt;
+      ry += pAvy[i] * dt;
+      rz += pAvz[i] * dt;
+
+      if (returning) {
+        const distHome = Math.hypot(dx, dy, dz);
+        const spd3 = Math.hypot(pVx[i], pVy[i], pVz[i]);
+        if (distHome < 0.008 && spd3 < 0.04 && Math.abs(rx) + Math.abs(ry) + Math.abs(rz) < 0.02) {
+          dx = dy = dz = rx = ry = rz = 0;
+          pVx[i] = pVy[i] = pVz[i] = 0;
+          pAvx[i] = pAvy[i] = pAvz[i] = 0;
+          pHold[i] = 0;
+          pActive[i] = 0;
+        }
+      }
+
+      if (pActive[i]) {
+        const disp = Math.hypot(dx, dy, dz);
+        const amt = Math.min(1, disp * 3.2 + 0.05);
+        aPhysOffset[i4 + 0] = dx;
+        aPhysOffset[i4 + 1] = dy;
+        aPhysOffset[i4 + 2] = dz;
+        aPhysOffset[i4 + 3] = amt;
+        aPhysRot[i4 + 0] = rx;
+        aPhysRot[i4 + 1] = ry;
+        aPhysRot[i4 + 2] = rz;
+        aPhysRot[i4 + 3] = airborne ? 1 : 0;
+        nextAny = true;
+        if (disp > 0.03) dCount++;
+        if (isCore && disp > 0.14) coreDisturbed++;
+        if (amt > peak) peak = amt;
+      } else {
+        aPhysOffset[i4 + 0] = aPhysOffset[i4 + 1] = aPhysOffset[i4 + 2] = aPhysOffset[i4 + 3] = 0;
+        aPhysRot[i4 + 0] = aPhysRot[i4 + 1] = aPhysRot[i4 + 2] = aPhysRot[i4 + 3] = 0;
+      }
+    }
+
+    anyPhysActive = nextAny;
+    physDisturbedCount = dCount;
+    physCoreRatio = coreTotal > 0 ? coreDisturbed / coreTotal : 0;
+    physPeak = peak;
+    attrPhysOffset.needsUpdate = true;
+    attrPhysRot.needsUpdate = true;
+  }
+
+  function pokeIdleArt(worldX, worldY, worldZ, strength = 1.0) {
+    artPokeX = (worldX - group.position.x) * invWorldScale;
+    artPokeY = (worldY - group.position.y) * invWorldScale;
+    artPokeZ = (worldZ - group.position.z) * invWorldScale;
+    artPokeAmt = Math.min(1.2, Math.max(artPokeAmt, strength));
+  }
+
+  function collapseIdleArt() {
+    if (artState === 'holding' || artState === 'building') {
+      artState = 'releasing';
+      artTimer = 0;
+      artRelease = Math.max(artRelease, 0.08);
+    }
+  }
+
+  function kickArtRingSpin(dir = 1) {
+    if (NON_SPIN_SHAPES.has(artShape)) return false;
+    artRingSpinPlanned = true;
+    artRingSpinDir = dir >= 0 ? 1 : -1;
+    artRingSpinStart = 0;
+    artRingSpinEnd = ART_HOLD_DUR;
+    return true;
+  }
+
+  function getIdleArtWorldInfo() {
+    const moundH = config.pileHeight * 0.84 * lastMassScale;
+    const artRad = 0.68 * lastMassScale;
+    return {
+      active: artState === 'holding' && artAmt > 0.72,
+      state: artState,
+      shape: artShape,
+      isCircular: !NON_CIRCULAR_SHAPES.has(artShape),
+      canSpin: !NON_SPIN_SHAPES.has(artShape),
+      centerX: group.position.x,
+      centerY: group.position.y + (moundH + artRad + 0.36 * lastMassScale) * worldScale,
+      centerZ: group.position.z,
+      radius: artRad * worldScale,
+      yaw: artYaw,
+      ringRot: artRingRot,
+      ringSpinVel: artRingSpinVel,
+    };
   }
 
   function triggerDance() {
@@ -3243,6 +4047,59 @@ export function createKonoha(options = {}) {
     place(sproutLeaves[2], perp - 0.55 + Math.sin(clock * 0.8) * 0.15, 1.12 - 0.2 * Math.min(1, o) + Math.sin(clock * 2.3) * 0.05, leafSize * 0.55);
   }
 
+  let warmupSavedVis = null;
+  function prepareWarmup(on) {
+    if (on) {
+      if (warmupSavedVis) return;
+      const targets = [
+        artSubShell,
+        windWispsMesh,
+        boostStreaksMesh,
+        boostRings[0] && boostRings[0].mesh,
+        pileShadowMesh,
+        sprout,
+        ...sproutLeaves,
+        motes,
+      ].filter(Boolean);
+      warmupSavedVis = targets.map((m) => [m, m.visible]);
+      for (const m of targets) m.visible = true;
+    } else if (warmupSavedVis) {
+      for (const [m, vis] of warmupSavedVis) m.visible = vis;
+      warmupSavedVis = null;
+    }
+  }
+
+  function prepareEntrance() {
+    assembleHolding = true;
+    assembleProg = 0;
+    assembleTime = 0;
+    assembleToPile = false;
+    idlePile = 0;
+    forcePile = false;
+    danceTarget = 0;
+    danceAmt = 0;
+    danceLeft = 0;
+    sproutLeft = 0;
+    artState = 'idle';
+    artAmt = 0;
+    artBuild = 0;
+    artRelease = 0;
+    artHoldTime = 0;
+    artHoldAmt = 0;
+    hoverSpring.x = 0;
+    hoverSpring.v = 0;
+    clearLeafPhysics();
+    snapWakeToCore(0);
+    leafMat.uniforms.uAssemble.value = 0;
+    leafMat.uniforms.uIdlePile.value = 0;
+    leafMat.uniforms.uDance.value = 0;
+    motes.visible = false;
+    windWispsMesh.visible = false;
+    pileShadowMesh.visible = false;
+    artSubShell.visible = false;
+    sprout.visible = false;
+  }
+
   return {
     id: 'konoha',
     name: 'Konoha',
@@ -3255,8 +4112,28 @@ export function createKonoha(options = {}) {
     config,
     applyPalette,
     applyManualColors,
+    prepareWarmup,
+    prepareEntrance,
     triggerAssemble,
     setForcePile,
+    setPileStyle,
+    triggerPileStyle,
+    getPileStyle: () => IDLE_MOUND_STYLES[pileStyleB] || 'mound',
+    getMoundHeightAt,
+    setLeafColliders,
+    updateMoundWade,
+    sampleAbsorbedLeafColors,
+    getColorRevision: () => colorRevision,
+    getTotalLeafCount: () => activeOrder.length,
+    getPhysStats: () => ({ disturbedCount: physDisturbedCount, coreRatio: physCoreRatio, peak: physPeak }),
+    getWadePeak: () => physPeak,
+    triggerMoundScatter,
+    pokeIdleArt,
+    collapseIdleArt,
+    kickArtRingSpin,
+    getIdleArtWorldInfo,
+    idleMoundStyles: IDLE_MOUND_STYLES,
+    idleAnimalKeys: IDLE_ANIMAL_KEYS,
     triggerGust,
     triggerDance,
     triggerSprout,
@@ -3275,8 +4152,14 @@ export function createKonoha(options = {}) {
     getIdlePile() {
       return idlePile;
     },
+    getAssembleProg() {
+      return assembleProg;
+    },
     getDanceAmt() {
       return danceAmt;
+    },
+    isDancing() {
+      return danceTarget > 0.5 && danceAmt > 0.25;
     },
     getIdleArtState() {
       return artState;
@@ -3384,7 +4267,13 @@ export function createKonoha(options = {}) {
         boostSpinPhase %= Math.PI * 2;
       }
 
-      if (assembleProg < 1) {
+      if (assembleHolding && (ctx.speed > 0.12 || ctx.isJumping)) {
+        assembleHolding = false;
+        assembleProg = 1;
+        assembleTime = ASSEMBLE_DUR;
+      }
+
+      if (!assembleHolding && assembleProg < 1) {
         assembleTime += dt;
         assembleProg = Math.min(1, assembleTime / ASSEMBLE_DUR);
       }
@@ -3426,8 +4315,8 @@ export function createKonoha(options = {}) {
       // 2-Phase Idle: Phase 1 (0..1.55s) calm low hover -> Phase 2 (>1.55s) staggered settle into dense mound
       // Also settles directly into mound after Assemble -> Whirlwind finishes
       const wasPiled = idlePile > 0.18;
-      const assembleReadyPile = assembleToPile && assembleProg >= 0.90 && danceTarget === 0;
-      const wantPile = !ctx.isJumping && (forcePile || assembleReadyPile || (assembleProg >= 0.98 && rawSpdNorm < 0.04 && (ctx.idleTime ?? 0) > 1.55));
+      const assembleReadyPile = !assembleHolding && assembleToPile && assembleProg >= 0.90 && danceTarget === 0;
+      const wantPile = !assembleHolding && !ctx.isJumping && (forcePile || assembleReadyPile || (assembleProg >= 0.98 && rawSpdNorm < 0.04 && (ctx.idleTime ?? 0) > 1.55));
       if (wantPile) {
         idlePile = Math.min(1, idlePile + dt * (assembleReadyPile ? 0.72 : 0.62));
         if (assembleToPile && idlePile >= 0.99 && danceAmt < 0.05) {
@@ -3462,7 +4351,7 @@ export function createKonoha(options = {}) {
       const idlePhase1Target = config.hoverHeight * 0.42 + Math.sin(clock * 1.45) * 0.024;
       const movingHoverTarget = config.hoverHeight * runHoverBoost * boostHeightMul + hoverBob;
       let hoverTarget = THREE.MathUtils.lerp(idlePhase1Target, movingHoverTarget, moveBlend);
-      if (wantPile || assembleToPile) hoverTarget = 0;
+      if (assembleHolding || wantPile || assembleToPile) hoverTarget = 0;
       else if (ctx.isJumping) hoverTarget = Math.max(hoverTarget, config.hoverHeight * 0.75 * boostHeightMul);
       hoverTarget *= 1 - idlePile;
 
@@ -3474,9 +4363,22 @@ export function createKonoha(options = {}) {
         : 1 - Math.sin(flutterPhase * 1.6) * 0.035 * smoothSpdNorm - Math.max(0, landSpillSpring.x) * 0.16;
       springStep(jumpStretchSpring, jumpTargetSquash, 64, 9.2, dt);
 
+      // ---- Idle mound style auto-variation ----
+      if (idlePile > 0.85 && prevIdlePile <= 0.85 && pileStylePref === 'random') {
+        setPileStyle('random', false);
+      }
+      prevIdlePile = idlePile;
+      if (pileStyleBlend < 1) {
+        pileStyleBlend = Math.min(1, pileStyleBlend + dt * 1.15);
+      }
+
       // ---- Idle surprises: after a while resting, Konoha does something unexpected ----
       if (idlePile > 0.92) {
         idleClock += dt;
+        if (idleClock >= nextPileShift && pileStylePref === 'random' && artState === 'idle') {
+          setPileStyle('random', false);
+          nextPileShift = idleClock + 12 + Math.random() * 8;
+        }
         if (idleClock >= nextIdleEvent && danceTarget === 0 && sproutLeft <= 0 && artState === 'idle' && artAmt < 0.05) {
           const r = Math.random();
           if (r < 0.42 && activeOrder.length >= 36) triggerIdleArt('random');
@@ -3486,6 +4388,7 @@ export function createKonoha(options = {}) {
         }
       } else {
         idleClock = 0;
+        nextPileShift = 10 + Math.random() * 6;
         nextIdleEvent = (4.5 + Math.random() * 3.5) / playful;
       }
 
@@ -3601,9 +4504,16 @@ export function createKonoha(options = {}) {
       // Breathing: slow inhale/exhale on the whole mass
       const breath = Math.sin(clock * 1.15) * (0.012 + 0.015 * idlePile);
       const minMass = Math.min(0.95, MIN_LEAVES / Math.max(MIN_LEAVES, config.leafCount));
-      const massScale = (0.48 + 0.56 * Math.sqrt(Math.max(0.02, mass))) * (1 + breath);
+      const lentLeaves = Math.max(0, ctx.lentLeaves ?? 0);
       const targetCount = Math.max(MIN_LEAVES, config.leafCount * mass);
-      smoothCount += (targetCount - smoothCount) * Math.min(1, dt * 3.0);
+      const moundTargetCount = Math.max(MIN_LEAVES, targetCount - lentLeaves);
+      smoothCount += (moundTargetCount - smoothCount) * (1 - Math.exp(-dt * 6.0));
+      const moundMass = Math.max(minMass, smoothCount / Math.max(MIN_LEAVES, config.leafCount));
+      const massScale = (0.48 + 0.56 * Math.sqrt(Math.max(0.02, moundMass))) * (1 + breath);
+      lastMassScale = massScale;
+      const effPileH = config.pileHeight * (1 + Math.sin(clock * 1.15 + 0.6) * 0.045 * idlePile);
+      stepLeafPhysics(dt, massScale, effPileH, smoothCount);
+      artPokeAmt = Math.max(0, artPokeAmt - dt * 2.5);
 
       const glideOpen = Math.max(0, Math.min(1.15, glideOpenSpring.x));
       const landSpill = Math.max(0, landSpillSpring.x);
@@ -3629,6 +4539,9 @@ export function createKonoha(options = {}) {
       lu.uAssemble.value = assembleProg;
       lu.uIdlePile.value = idlePile;
       lu.uPileHeight.value = config.pileHeight * (1 + Math.sin(clock * 1.15 + 0.6) * 0.045 * idlePile);
+      lu.uPileStyleA.value = pileStyleA;
+      lu.uPileStyleB.value = pileStyleB;
+      lu.uPileStyleBlend.value = pileStyleBlend;
       lu.uIdleStir.value = idleStir;
       lu.uGust.value = gustEnv;
       lu.uGustDir.value.set(gustDirX, gustDirZ);
@@ -3659,6 +4572,8 @@ export function createKonoha(options = {}) {
       lu.uArtAnimType.value = IDLE_ART_ANIM_TYPE[artShape] || 0;
       lu.uArtHoldTime.value = artHoldTime;
       lu.uArtHoldAmt.value = artHoldAmt;
+      lu.uArtPokePos.value.set(artPokeX, artPokeY, artPokeZ);
+      lu.uArtPokeAmt.value = artPokeAmt;
       lu.uBoost.value = smoothBoost;
       artSubShell.visible = artAmt > 0.001 && activeArtMicroCount > 0;
       lu.uBoostSpinPhase.value = boostSpinPhase;
@@ -3700,16 +4615,16 @@ export function createKonoha(options = {}) {
       mu.uBoost.value = moteBoost;
       mu.uNight.value = ctx.nightMix;
       mu.uPx.value = 24 * worldScale * Math.min(2, window.devicePixelRatio || 1);
-      motes.visible = assembleProg > 0.35;
+      motes.visible = !assembleHolding && assembleProg > 0.35;
 
       // Inner dark dome shadow bed (strictly when settled in pile)
       const innerAlpha = Math.max(0, Math.min(1, (idlePile - 0.42) / 0.45)) * (1 - Math.min(1, danceAmt * 1.4)) * (1 - Math.min(1, landSpill * 2.0));
-      pileShadowMesh.visible = innerAlpha > 0.01 && assembleProg > 0.85 && hoverY < 0.08;
+      pileShadowMesh.visible = !assembleHolding && innerAlpha > 0.01 && assembleProg > 0.85 && hoverY < 0.08;
       if (pileShadowMesh.visible) {
         const sR = massScale * 0.78;
         const sH = (config.pileHeight / 0.48) * massScale * 0.65 * innerAlpha;
         pileShadowMesh.scale.set(sR, Math.max(0.001, sH), sR);
-        pileShadowMat.uniforms.uAlpha.value = innerAlpha * 0.90;
+        pileShadowMat.uniforms.uAlpha.value = innerAlpha * 0.90 * Math.max(0.12, 1 - physCoreRatio * 0.92);
         pileShadowMat.uniforms.uNightMix.value = ctx.nightMix;
       }
 
@@ -3826,6 +4741,7 @@ export function createKonoha(options = {}) {
         attrColL.needsUpdate = true;
         attrColM.needsUpdate = true;
         attrColS.needsUpdate = true;
+        colorRevision++;
       }
       filledLeafTop = activeOrder.length;
 
@@ -3875,10 +4791,12 @@ export function createKonoha(options = {}) {
       jumpStretchSpring.x = 1;
       jumpStretchSpring.v = 0;
       snapWakeToCore(hoverSpring.x);
+      clearLeafPhysics();
       shedTimer = 0;
       absorbTimer = 0;
     },
     snapAssembled() {
+      assembleHolding = false;
       assembleProg = 1;
       assembleTime = ASSEMBLE_DUR;
       assembleToPile = false;
@@ -3899,6 +4817,7 @@ export function createKonoha(options = {}) {
       jumpDiveAmt = 0;
       hoverSpring.x = config.hoverHeight * 0.55;
       hoverSpring.v = 0;
+      clearLeafPhysics();
       snapWakeToCore(hoverSpring.x);
     },
     dispose() {
@@ -3909,7 +4828,7 @@ export function createKonoha(options = {}) {
       artSubGeo.dispose();
       artSubMat.dispose();
       artSubDepthMat.dispose();
-      leafTex.dispose();
+      if (leafTex !== sharedLeafAtlasTex) leafTex.dispose();
       wispGeo.dispose();
       wispMat.dispose();
       streakGeo.dispose();

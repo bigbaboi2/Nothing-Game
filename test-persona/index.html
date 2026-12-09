@@ -136,12 +136,26 @@
       display: none; pointer-events: none;
     }
     #status-hint.on { display: block; }
+    #tab-hint {
+      position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%) translateY(12px); z-index: 25;
+      padding: 8px 16px; border-radius: 999px; font-size: 12.5px; font-weight: 700;
+      background: rgba(16, 30, 22, 0.90); color: #dcfce7;
+      border: 1px solid rgba(154, 240, 102, 0.72);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+      opacity: 0; pointer-events: none;
+      transition: opacity 0.22s ease, transform 0.22s ease;
+      white-space: nowrap;
+    }
+    #tab-hint.on { opacity: 1; transform: translateX(-50%) translateY(0); }
+    #res-slider { width: 100%; accent-color: #88df4e; cursor: pointer; margin-top: 2px; }
+    .res-sub { display: flex; justify-content: space-between; font-size: 10.5px; color: #b5deb2; }
   </style>
 </head>
 <body>
   <canvas id="arena"></canvas>
 
   <div id="status-hint"></div>
+  <div id="tab-hint"></div>
 
   <div id="info-panel" class="panel">
     <div class="badge-row">
@@ -160,6 +174,11 @@
         <span id="res-pct">100%</span>
       </div>
       <div class="res-bar-bg"><div id="res-bar"></div></div>
+      <input id="res-slider" type="range" min="6" max="100" value="100" title="Kéo để test mức lá còn lại" />
+      <div class="res-sub">
+        <span>Kéo debug mức lá</span>
+        <span id="kin-cap-hint">Tối đa 5 bé tý hon</span>
+      </div>
       <div class="res-actions">
         <button id="btn-refill" class="btn">Nạp đầy 100%</button>
         <button id="btn-drain" class="btn">Thử thưa 25%</button>
@@ -173,6 +192,17 @@
         <span id="boost-pct">0.0s / 3.0s</span>
       </div>
       <div class="res-bar-bg"><div id="boost-bar"></div></div>
+    </div>
+
+    <div class="anim-group" style="background:rgba(136,223,78,0.09);border-color:rgba(154,240,102,0.28);">
+      <div class="group-head">
+        <span>Đang điều khiển</span>
+        <span id="control-badge" style="color:#b9f598;font-size:11px;">Konoha (Chính)</span>
+      </div>
+      <div class="btn-row">
+        <button id="btn-leafkin-toggle" class="btn">Gọi Bé Lá (T)</button>
+        <button id="btn-tab-switch" class="btn">Đổi nhân vật (Tab)</button>
+      </div>
     </div>
 
     <div class="sec-label">Góc Camera</div>
@@ -221,6 +251,44 @@
     </div>
 
     <div class="anim-group">
+      <div class="group-head"><span>Kiểu đống lá (Idle · P)</span></div>
+      <div class="chip-grid" id="mound-chips">
+        <button class="btn active" data-mound="random">Ngẫu nhiên</button>
+        <button class="btn" data-mound="mound">Chóp lá</button>
+        <button class="btn" data-mound="nest">Tổ lá</button>
+        <button class="btn" data-mound="spiral">Xoáy ốc</button>
+        <button class="btn" data-mound="ripple">Thảm sóng</button>
+        <button class="btn" data-mound="spire">Tháp lá</button>
+      </div>
+    </div>
+
+    <div class="anim-group">
+      <div class="group-head"><span>Động vật lá 2D (tách x3)</span></div>
+      <div class="chip-grid" id="animal-chips">
+        <button class="btn" data-animal="butterfly">Bướm bay</button>
+        <button class="btn" data-animal="bird">Chim bay</button>
+        <button class="btn" data-animal="deer">Hươu nai</button>
+        <button class="btn" data-animal="rabbit">Thỏ con</button>
+      </div>
+    </div>
+
+    <div class="anim-group">
+      <div class="group-head"><span>Điệu bộ Bé Lá Tý Hon</span></div>
+      <div class="chip-grid" id="kin-chips">
+        <button class="btn active" data-kin="auto">Tự nhiên</button>
+        <button class="btn" data-kin="chase">Đuổi bắt</button>
+        <button class="btn" data-kin="chase_butterfly">Bắt bướm</button>
+        <button class="btn" data-kin="pickup_leaf">Nhặt lá</button>
+        <button class="btn" data-kin="climb_art">Leo biểu cảm</button>
+        <button class="btn" data-kin="trip_fall">Ngã &amp; Đỡ</button>
+        <button class="btn" data-kin="hiphop">Nhảy Hiphop</button>
+        <button class="btn" data-kin="tantrum">Ăn vạ</button>
+        <button class="btn" data-kin="climb_konoha">Trèo Konoha</button>
+        <button class="btn" data-kin="rest">Ngồi đất</button>
+      </div>
+    </div>
+
+    <div class="anim-group">
       <div class="group-head"><span>Mũi tên chỉ hướng (2D)</span></div>
       <div class="arrow-row">
         <button id="btn-arrow-left" class="btn">&#x2B05; Trái</button>
@@ -231,8 +299,8 @@
   </div>
 
   <div id="help-pill" class="panel">
-    <b>WASD / Mũi tên</b>: Di chuyển &nbsp;·&nbsp; <b>Shift + Di chuyển &gt;3s</b>: Boost xoáy gió &nbsp;·&nbsp; <b>Space</b>: Nhảy · <b>Giữ Space (khi rơi)</b>: Lướt dù lá<br/>
-    <b>G</b>: Gió thổi &nbsp;·&nbsp; <b>H</b>: Hợp thể &nbsp;·&nbsp; <b>J</b>: Lốc xoáy &nbsp;·&nbsp; <b>K</b>: Mầm cây &nbsp;·&nbsp; <b>L</b>: Mặt cười &nbsp;·&nbsp; <b>M</b>: Mặt cười chạy vòng &nbsp;·&nbsp; <b>B</b>: Tự chạy Boost &nbsp;·&nbsp; <b>N</b>: Ngày/Đêm &nbsp;·&nbsp; <b>Kéo chuột / Cuộn</b>: Xoay &amp; Zoom
+    <b>WASD / Mũi tên</b>: Di chuyển &nbsp;·&nbsp; <b>Shift + Di chuyển &gt;3s</b>: Boost xoáy gió &nbsp;·&nbsp; <b>Space</b>: Nhảy / Lướt &nbsp;·&nbsp; <b>Tab</b>: Đổi lái Sinh Vật &nbsp;·&nbsp; <b>Esc</b>: Về Konoha<br/>
+    <b>T</b>: Gọi/Thu Sinh Vật &nbsp;·&nbsp; <b>P</b>: Kiểu đống lá &nbsp;·&nbsp; <b>G</b>: Gió &nbsp;·&nbsp; <b>H</b>: Hợp thể &nbsp;·&nbsp; <b>J</b>: Lốc xoáy &nbsp;·&nbsp; <b>K</b>: Mầm &nbsp;·&nbsp; <b>L / M</b>: Biểu cảm 2D &nbsp;·&nbsp; <b>B</b>: Boost &nbsp;·&nbsp; <b>N</b>: Ngày/Đêm
   </div>
 
   <div id="leaf-dev-panel" class="panel">

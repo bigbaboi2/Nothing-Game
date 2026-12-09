@@ -5,6 +5,7 @@ import { CONFIG } from '../core/config.js';
 import { state } from '../core/state.js';
 import { createKonoha } from './konoha.js';
 import { createTrailSystem } from './leafTrails.js';
+import { createLeafkinManager, calcKinCountFromResource } from './leafkin.js';
 
 const hypot2 = (a, b) => Math.sqrt(a * a + b * b);
 const TWO_PI = Math.PI * 2;
@@ -27,6 +28,19 @@ export function createTraveller({ scene, world }) {
   lanternAnchor.position.set(0, 0.24, 0);
   group.add(lanternAnchor);
   const _coreWorld = new THREE.Vector3();
+
+  // ---- collision & leaf creatures ---------------------------------------------------------------
+  const R = C.radius;
+  const clearance = typeof world.barrierClearance === 'function' ? (x, z) => world.barrierClearance(x, z) : () => R;
+  const room = (x, z) => { const c = clearance(x, z); return c > R ? R : c; };
+
+  const leafkin = createLeafkinManager(scene, {
+    worldScale: KONOHA_SCALE,
+    maxRoamRadius: 15.0,
+    groundAt: (x, z) => world.heightAt(x, z) || 0,
+    canPass: (x, z) => clearance(x, z) >= 0.14,
+    surfaceAt: typeof world.surfaceAt === 'function' ? (x, z) => world.surfaceAt(x, z) : null,
+  });
 
   // ---- state ------------------------------------------------------------------------------------
   const velocity = new THREE.Vector3();
@@ -70,11 +84,19 @@ export function createTraveller({ scene, world }) {
   let lastSafeX = 0;
   let lastSafeZ = 0;
   let hasLastSafe = false;
-
-  // ---- collision ----------------------------------------------------------------------------------
-  const R = C.radius;
-  const clearance = typeof world.barrierClearance === 'function' ? (x, z) => world.barrierClearance(x, z) : () => R;
-  const room = (x, z) => { const c = clearance(x, z); return c > R ? R : c; };
+  let autoSpawnLeafkin = true;
+  let autoSpawnedIdleKin = false;
+  let controlledCreatureId = null;
+  let selectedKinBehavior = 'auto';
+  let pendingArtShift = false;
+  let lastKinAudioEvents = {
+    justSpawned: false,
+    justDissolved: false,
+    wadePeak: 0,
+    controlledJustJumped: false,
+    controlledJustLanded: false,
+    artPoked: false,
+  };
   let curC = NaN;
   let blocked = false;
   let freeRun = 0;
@@ -219,14 +241,126 @@ export function createTraveller({ scene, world }) {
     fol.t = 0;
   }
 
+  function getControlledCreature() {
+    if (!controlledCreatureId || !leafkin.isActive()) return null;
+    const list = leafkin.getActiveCreatures();
+    return list.find((c) => c.id === controlledCreatureId) || null;
+  }
+
+  function toggleLeafkinManual(forceOn = null, immediate = false) {
+    const active = leafkin.isActive();
+    const want = forceOn === null ? !active : !!forceOn;
+    if (want) {
+      konoha.setForcePile(true);
+      leafkin.spawn(konoha.group.position, leafResource, selectedKinBehavior, immediate, konoha.sampleAbsorbedLeafColors);
+      autoSpawnedIdleKin = true;
+    } else {
+      leafkin.dissolveAll();
+      controlledCreatureId = null;
+      autoSpawnedIdleKin = true;
+    }
+    return want;
+  }
+
+  function cycleControlTarget() {
+    if (!leafkin.isActive()) {
+      konoha.setForcePile(true);
+      leafkin.spawn(konoha.group.position, leafResource, selectedKinBehavior, true, konoha.sampleAbsorbedLeafColors);
+      autoSpawnedIdleKin = true;
+    } else {
+      leafkin.forceReleaseAllPending();
+    }
+    const list = leafkin.getActiveCreatures();
+    if (list.length === 0) {
+      controlledCreatureId = null;
+      return null;
+    }
+    if (!controlledCreatureId) {
+      controlledCreatureId = list[0].id;
+    } else {
+      const idx = list.findIndex((c) => c.id === controlledCreatureId);
+      controlledCreatureId = (idx >= 0 && idx + 1 < list.length) ? list[idx + 1].id : null;
+    }
+    if (controlledCreatureId) {
+      konoha.setForcePile(true);
+    }
+    return getControlledCreature();
+  }
+
+  function selectCreature(id) {
+    if (!id) {
+      controlledCreatureId = null;
+      return null;
+    }
+    if (!leafkin.isActive()) {
+      konoha.setForcePile(true);
+      leafkin.spawn(konoha.group.position, leafResource, selectedKinBehavior, true, konoha.sampleAbsorbedLeafColors);
+      autoSpawnedIdleKin = true;
+    } else {
+      leafkin.forceReleaseAllPending();
+    }
+    const list = leafkin.getActiveCreatures();
+    const match = list.find((c) => c.id === id);
+    controlledCreatureId = match ? match.id : null;
+    if (controlledCreatureId) konoha.setForcePile(true);
+    return match || null;
+  }
+
+  function returnToKonoha() {
+    const had = controlledCreatureId !== null;
+    controlledCreatureId = null;
+    return had;
+  }
+
   return {
     group,
     konoha,
+    leafkin,
     position: group.position,
     velocity,
     moveDir,
     get heading() { return heading; },
     get speed() { return actualSpeed; },
+    get autoSpawnLeafkin() { return autoSpawnLeafkin; },
+    setAutoSpawnLeafkin(v) {
+      autoSpawnLeafkin = !!v;
+      if (autoSpawnLeafkin && !leafkin.isActive()) autoSpawnedIdleKin = false;
+      return autoSpawnLeafkin;
+    },
+    toggleAutoSpawnLeafkin() {
+      autoSpawnLeafkin = !autoSpawnLeafkin;
+      if (autoSpawnLeafkin && !leafkin.isActive()) autoSpawnedIdleKin = false;
+      return autoSpawnLeafkin;
+    },
+    toggleLeafkinManual,
+    cycleControlTarget,
+    selectCreature,
+    returnToKonoha,
+    getControlledCreature,
+    getControlledTargetPos(out) {
+      if (!controlledCreatureId || !leafkin.isActive()) return null;
+      return leafkin.getControlledTargetPos(controlledCreatureId, out);
+    },
+    setKinBehavior(mode = 'auto') {
+      selectedKinBehavior = mode || 'auto';
+      if (!leafkin.isActive()) {
+        konoha.setForcePile(true);
+        leafkin.spawn(konoha.group.position, leafResource, selectedKinBehavior, true, konoha.sampleAbsorbedLeafColors);
+        autoSpawnedIdleKin = true;
+      } else {
+        leafkin.setKinBehavior(selectedKinBehavior);
+      }
+    },
+    getKinBehavior: () => selectedKinBehavior,
+    triggerPileStyle(style = 'random') {
+      konoha.triggerPileStyle(style);
+      pendingArtShift = true;
+    },
+    triggerIdleArt(shape = 'random', opts = null) {
+      konoha.setForcePile(true);
+      konoha.triggerIdleArt(shape, opts);
+      pendingArtShift = true;
+    },
     get collide() { return { c: curC, blocked, side: sidleSide, stall: stallRun, rounding: fol.on, gaveUp: fol.done }; },
     canStand(x, z) { return clearance(x, z) > 0; },
     canPass(x, z) { return clearance(x, z) >= R; },
@@ -234,13 +368,18 @@ export function createTraveller({ scene, world }) {
     update(dt, input, extra) {
       if (!(dt > 0)) return;
       clock += dt;
-      let ix = (input && input.x) || 0;
-      let iz = (input && input.z) || 0;
+      const ex = extra || null;
+      if (controlledCreatureId && !getControlledCreature()) {
+        controlledCreatureId = null;
+      }
+      const controllingKonoha = !controlledCreatureId;
+      let ix = controllingKonoha ? ((input && input.x) || 0) : 0;
+      let iz = controllingKonoha ? ((input && input.z) || 0) : 0;
       const il = hypot2(ix, iz);
       if (il > 1) { ix /= il; iz /= il; }
 
       const isRunning = (state.speedMul || 1) > 1.2;
-      if (isRunning && il > 0.05) {
+      if (controllingKonoha && isRunning && il > 0.05) {
         sprintCharge = Math.min(3.4, sprintCharge + dt);
         if (sprintCharge >= 3.0) sprintBoost = Math.min(1, sprintBoost + dt * 1.6);
       } else {
@@ -370,13 +509,14 @@ export function createTraveller({ scene, world }) {
       p.y = groundY;
 
       // Konoha jump / glide physics & abilities
-      const ex = extra || null;
       let justJumped = false;
-      if (ex) {
+      if (ex && controllingKonoha) {
         if (ex.gust) konoha.triggerGust();
         if (ex.assemble) konoha.triggerAssemble();
         if (ex.dance) konoha.triggerDance();
         if (ex.sprout) { konoha.setForcePile(true); konoha.triggerSprout(); }
+        if (ex.pileStyle) { konoha.triggerPileStyle('random'); pendingArtShift = true; }
+        if (ex.idleArt) { konoha.setForcePile(true); konoha.triggerIdleArt('random'); pendingArtShift = true; }
         if (ex.jumpPressed && !isJumping) {
           isJumping = true;
           jumpVel = 3.85;
@@ -485,8 +625,29 @@ export function createTraveller({ scene, world }) {
       lastLandImpact = landImpact;
       lastJustBrushedTrunk = justBrushedTrunk;
 
-      if (actualSpeed > 0.08 || isJumping) idleTime = 0;
-      else idleTime += dt;
+      if (actualSpeed > 0.08 || isJumping) {
+        idleTime = 0;
+        autoSpawnedIdleKin = false;
+        if (controllingKonoha && leafkin.isActive()) {
+          leafkin.dissolveAll();
+        }
+      } else {
+        idleTime += dt;
+        const allowIdleKin = ex ? ex.allowIdleKin !== false : true;
+        if (
+          controllingKonoha
+          && autoSpawnLeafkin
+          && allowIdleKin
+          && idleTime > 7.5
+          && !autoSpawnedIdleKin
+          && !leafkin.isActive()
+          && konoha.getIdleArtState() === 'idle'
+        ) {
+          autoSpawnedIdleKin = true;
+          konoha.setForcePile(true);
+          leafkin.spawn(konoha.group.position, leafResource, selectedKinBehavior, false, konoha.sampleAbsorbedLeafColors);
+        }
+      }
       if (!isJumping && clearance(p.x, p.z) >= R * 0.5) {
         lastSafeX = p.x;
         lastSafeZ = p.z;
@@ -513,6 +674,8 @@ export function createTraveller({ scene, world }) {
         leafResource = Math.min(1.0, leafResource + dt * 0.22);
         if (leafResource >= 0.998) absorbDelayTimer = 1.0;
       }
+
+      const lentLeaves = leafkin.getBorrowedLeafCount ? leafkin.getBorrowedLeafCount() : 0;
 
       konoha.group.visible = group.visible;
       konoha.group.position.set(p.x, groundY + jumpY, p.z);
@@ -541,11 +704,53 @@ export function createTraveller({ scene, world }) {
         trunkBump,
         wetness,
         resource: leafResource,
+        lentLeaves,
         trails: leafTrails,
         time: clock,
         camPos: ex && ex.camPos,
         sunDir: ex && ex.sunDir,
       });
+
+      const kinInX = (input && input.x) || 0;
+      const kinInZ = (input && input.z) || 0;
+      const kinHasInput = Math.hypot(kinInX, kinInZ) > 0.01;
+      leafkin.update(dt, {
+        konohaPos: konoha.group.position,
+        konohaDanceAmt: konoha.getDanceAmt ? konoha.getDanceAmt() : 0,
+        konohaIsDancing: konoha.isDancing ? konoha.isDancing() : false,
+        getMoundHeightAt: konoha.getMoundHeightAt,
+        getIdleArtWorldInfo: konoha.getIdleArtWorldInfo,
+        pokeIdleArt: konoha.pokeIdleArt,
+        collapseIdleArt: konoha.collapseIdleArt,
+        kickArtRingSpin: konoha.kickArtRingSpin,
+        setLeafColliders: konoha.setLeafColliders,
+        sampleAbsorbedLeafColors: konoha.sampleAbsorbedLeafColors,
+        konohaColorRevision: konoha.getColorRevision ? konoha.getColorRevision() : 1,
+        updateMoundWade: konoha.updateMoundWade,
+        triggerMoundScatter: konoha.triggerMoundScatter,
+        nightMix: state.nightMix || 0,
+        leafLight: konoha.config.leafLight,
+        leafMid: konoha.config.leafMid,
+        leafShadow: konoha.config.leafShadow,
+        controlledCreatureId,
+        playerInput: controlledCreatureId
+          ? {
+              moveX: kinInX,
+              moveZ: kinInZ,
+              running: isRunning,
+              hasInput: kinHasInput,
+              jumpPressed: !!(ex && ex.jumpPressed),
+              jumpHeld: !!(ex && ex.jumpHeld),
+            }
+          : null,
+        trails: leafTrails,
+        sunDir: ex && ex.sunDir,
+        simTime: clock,
+      });
+      if (controlledCreatureId && !getControlledCreature()) {
+        controlledCreatureId = null;
+      }
+      lastKinAudioEvents = leafkin.consumeAudioEvents();
       leafTrails.update(dt, state.nightMix || 0);
 
       konoha.getCoreWorldPos(_coreWorld);
@@ -554,15 +759,22 @@ export function createTraveller({ scene, world }) {
     getLeafState() {
       const leafSpeedMul = 0.52 + 0.48 * leafResource;
       const wetMul = 1.0 - 0.30 * wetness;
+      const artShiftNow = pendingArtShift;
+      pendingArtShift = false;
+      const activeCtrl = getControlledCreature();
       return {
         resource: leafResource,
         activeLeaves: konoha.getActiveLeafCount ? konoha.getActiveLeafCount() : Math.round(leafResource * konoha.config.leafCount),
+        totalOwnedLeaves: konoha.getTotalLeafCount ? konoha.getTotalLeafCount() : Math.round(leafResource * konoha.config.leafCount),
+        lentLeaves: leafkin.getBorrowedLeafCount ? leafkin.getBorrowedLeafCount() : 0,
         maxLeaves: konoha.config.leafCount,
         nearTree: lastNearTree,
         allowAbsorb: lastAllowAbsorb,
         absorbDelayLeft: absorbDelayTimer,
         isJumping,
         isGliding,
+        jumpVel,
+        idleTime,
         inWater: lastInWater,
         surface: lastSurface,
         wetness,
@@ -585,6 +797,20 @@ export function createTraveller({ scene, world }) {
         bushOverlap: lastBushOverlap,
         justEnteredBush: lastJustEnteredBush,
         justLeftBush: lastJustLeftBush,
+        autoSpawnLeafkin,
+        leafkinActive: leafkin.isActive(),
+        leafkinCount: leafkin.getKinCount(),
+        creatureCount: leafkin.getActiveCreatures().length,
+        kinCap: calcKinCountFromResource(leafResource),
+        kinBehavior: selectedKinBehavior,
+        controlledCreature: activeCtrl ? { id: activeCtrl.id, kind: activeCtrl.kind, name: activeCtrl.name } : null,
+        selectionRing: leafkin.getSelectionRingState ? leafkin.getSelectionRingState() : { visible: false, alpha: 0, movedSinceSelect: false },
+        idleArtState: konoha.getIdleArtState ? konoha.getIdleArtState() : 'idle',
+        idleArtShape: konoha.getIdleArtShape ? konoha.getIdleArtShape() : 'smiley',
+        pileStyle: konoha.getPileStyle ? konoha.getPileStyle() : 'mound',
+        physStats: konoha.getPhysStats ? konoha.getPhysStats() : { disturbedCount: 0, coreRatio: 0, peak: 0 },
+        kinAudioEvents: lastKinAudioEvents,
+        artShift: artShiftNow,
       };
     },
     setLeafResource(v) {
@@ -606,6 +832,9 @@ export function createTraveller({ scene, world }) {
     teleport(x, z, dx, dz) {
       groundY = world.heightAt(x, z) || 0;
       jumpY = 0; jumpVel = 0; isJumping = false; isGliding = false; autoGlideLeft = 0; idleTime = 0;
+      autoSpawnedIdleKin = false;
+      controlledCreatureId = null;
+      leafkin.dissolveAll();
       sprintCharge = 0; sprintBoost = 0;
       wetness = 0; wetSlowTimer = 0; waterRippleTimer = 0; lastInWater = false;
       absorbDelayTimer = 0; trunkBump = 0; wasTouchingTrunk = false;
@@ -624,11 +853,31 @@ export function createTraveller({ scene, world }) {
     },
     setCastShadow(v) {
       konoha.setCastShadow(!!v);
+      leafkin.setCastShadow(!!v);
+    },
+    prepareWarmup(on) {
+      konoha.prepareWarmup(on);
+      leafkin.prepareWarmup(on);
+      leafTrails.prepareWarmup(on);
+    },
+    prepareEntrance() {
+      idleTime = 0;
+      autoSpawnedIdleKin = false;
+      controlledCreatureId = null;
+      konoha.prepareEntrance();
+    },
+    triggerAssemble() {
+      idleTime = 0;
+      autoSpawnedIdleKin = false;
+      controlledCreatureId = null;
+      if (leafkin.isActive()) leafkin.dissolveAll();
+      konoha.triggerAssemble();
     },
     dispose() {
       scene.remove(group);
       scene.remove(konoha.group);
       konoha.dispose();
+      leafkin.dispose();
       leafTrails.dispose();
     },
   };

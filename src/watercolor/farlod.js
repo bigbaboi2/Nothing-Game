@@ -214,6 +214,96 @@ function buildFarBushGeo() {
   return geo;
 }
 
+function appendPineTier(out, y, radius, h, shadeBias, phase) {
+  const planes = 3;
+  for (let p = 0; p < planes; p++) {
+    const baseV = out.pos.length / 3;
+    const ang = p * (Math.PI / planes) + phase * 0.25;
+    const ca = Math.cos(ang);
+    const sa = Math.sin(ang);
+    const hw = radius;
+    const hh = h * 0.5;
+    const tilt = 0.22;
+    const ct = Math.cos(tilt);
+    const st = Math.sin(tilt);
+    const corners = [
+      [-hw, -hh, 0, 0],
+      [hw, -hh, 1, 0],
+      [hw * 0.42, hh, 1, 1],
+      [-hw * 0.42, hh, 0, 1],
+    ];
+    for (let k = 0; k < 4; k++) {
+      const lx = corners[k][0];
+      const ly0 = corners[k][1];
+      const ly = ly0 * ct;
+      const lz0 = ly0 * st;
+      const rx = lx * ca - lz0 * sa;
+      const rz = lx * sa + lz0 * ca;
+      out.pos.push(rx, y + ly, rz);
+      const nx = lx === 0 ? 0 : Math.sign(lx) * ca * 0.35;
+      const nz = lx === 0 ? 0 : Math.sign(lx) * sa * 0.35;
+      out.norm.push(nx, 0.92, nz);
+      out.uv.push(corners[k][2], corners[k][3]);
+      out.meta.push(1.0, shadeBias, phase, y / 3.8);
+    }
+    out.idx.push(baseV, baseV + 1, baseV + 2, baseV, baseV + 2, baseV + 3);
+  }
+}
+
+function buildFarPineGeo() {
+  const out = { pos: [], norm: [], uv: [], meta: [], idx: [] };
+  // Tapered pine trunk (isNeedle = 0)
+  const segs = 5;
+  const p0 = new THREE.Vector3(0, -0.05, 0);
+  const p1 = new THREE.Vector3(0.01, 3.55, 0);
+  const r0 = 0.15;
+  const r1 = 0.025;
+  const baseV = 0;
+  for (let ring = 0; ring <= 1; ring++) {
+    const p = ring === 0 ? p0 : p1;
+    const r = ring === 0 ? r0 : r1;
+    for (let j = 0; j <= segs; j++) {
+      const a = (j / segs) * Math.PI * 2;
+      const nx = Math.cos(a);
+      const nz = Math.sin(a);
+      out.pos.push(p.x + nx * r, p.y, p.z + nz * r);
+      out.norm.push(nx, 0.08, nz);
+      out.uv.push(j / segs, ring);
+      out.meta.push(0.0, 0.5, 0.0, p.y / 3.8);
+    }
+  }
+  const stride = segs + 1;
+  for (let j = 0; j < segs; j++) {
+    const a = baseV + j;
+    const b = baseV + stride + j;
+    const c = baseV + stride + j + 1;
+    const d = baseV + j + 1;
+    out.idx.push(a, d, b, b, d, c);
+  }
+
+  // 6 tiered conical needle-spray whorls (isNeedle = 1)
+  const tiers = [
+    [0.95, 1.16, 0.58, 0.34, 0.0],
+    [1.45, 0.98, 0.56, 0.44, 0.9],
+    [1.95, 0.80, 0.54, 0.56, 1.8],
+    [2.45, 0.62, 0.52, 0.68, 2.7],
+    [2.95, 0.44, 0.50, 0.80, 3.6],
+    [3.42, 0.28, 0.46, 0.92, 4.5],
+  ];
+  for (let i = 0; i < tiers.length; i++) {
+    const [y, rad, h, shade, phase] = tiers[i];
+    appendPineTier(out, y, rad, h, shade, phase);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(out.pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(out.norm, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(out.uv, 2));
+  geo.setAttribute('aPineMeta', new THREE.Float32BufferAttribute(out.meta, 4));
+  geo.setIndex(out.idx);
+  return geo;
+}
+
 export function createFarForestBatch({ maxTrees = 2048, maxBushes = 2048 } = {}) {
   const group = new THREE.Group();
   group.name = 'far-forest-lod';
@@ -222,6 +312,8 @@ export function createFarForestBatch({ maxTrees = 2048, maxBushes = 2048 } = {})
   const trunkGeo = buildFarTrunkGeo();
   const crownGeo = buildFarCrownGeo();
   const bushGeo = buildFarBushGeo();
+  const pineGeo = buildFarPineGeo();
+  const maxPines = maxTrees;
 
   const sharedUniforms = {
     uTime: { value: 0 },
@@ -268,6 +360,19 @@ export function createFarForestBatch({ maxTrees = 2048, maxBushes = 2048 } = {})
   bushGeo.setAttribute('aColorMid', bushMidAttr);
   bushGeo.setAttribute('aColorShadow', bushShadowAttr);
   bushGeo.setAttribute('aInstMeta', bushMetaAttr);
+
+  const pinePrimaryCol = new Float32Array(maxPines * 3);
+  const pineBarkCol = new Float32Array(maxPines * 3);
+  const pineAccentCol = new Float32Array(maxPines * 3);
+  const pineInstMeta = new Float32Array(maxPines * 4);
+  const pinePrimaryAttr = new THREE.InstancedBufferAttribute(pinePrimaryCol, 3);
+  const pineBarkAttr = new THREE.InstancedBufferAttribute(pineBarkCol, 3);
+  const pineAccentAttr = new THREE.InstancedBufferAttribute(pineAccentCol, 3);
+  const pineMetaAttr = new THREE.InstancedBufferAttribute(pineInstMeta, 4);
+  pineGeo.setAttribute('aPinePrimary', pinePrimaryAttr);
+  pineGeo.setAttribute('aPineBark', pineBarkAttr);
+  pineGeo.setAttribute('aPineAccent', pineAccentAttr);
+  pineGeo.setAttribute('aInstMeta', pineMetaAttr);
 
   // ---- Materials ----------------------------------------------------------------------------
   const trunkMat = new THREE.ShaderMaterial({
@@ -409,14 +514,92 @@ export function createFarForestBatch({ maxTrees = 2048, maxBushes = 2048 } = {})
   farBushes.receiveShadow = false;
   farBushes.count = 0;
 
-  group.add(farTrunks, farCrowns, farBushes);
+  const pineMat = new THREE.ShaderMaterial({
+    uniforms: sharedUniforms,
+    side: THREE.DoubleSide,
+    transparent: false,
+    vertexShader: `
+      uniform float uTime;
+      uniform float uWindStrength;
+      uniform vec2 uWindDir;
+      attribute vec4 aPineMeta;
+      attribute vec3 aPinePrimary;
+      attribute vec3 aPineBark;
+      attribute vec3 aPineAccent;
+      attribute vec4 aInstMeta;
+      varying vec2 vUv;
+      varying vec3 vNormalW;
+      varying vec4 vPineMeta;
+      varying vec3 vPrimary;
+      varying vec3 vBark;
+      varying vec3 vAccent;
+      void main() {
+        vUv = uv;
+        vPineMeta = aPineMeta;
+        vPrimary = aPinePrimary;
+        vBark = aPineBark;
+        vAccent = aPineAccent;
+        float h = clamp(aPineMeta.w, 0.0, 1.0);
+        float phase = aPineMeta.z + aInstMeta.x * 6.28318;
+        float sway = sin(uTime * 1.15 + phase) * 0.14 * h * h * uWindStrength;
+        vec4 wp = instanceMatrix * vec4(position, 1.0);
+        wp.xz += uWindDir * sway;
+        vNormalW = normalize(mat3(instanceMatrix) * normal);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uLightDir;
+      uniform float uNightMix;
+      varying vec2 vUv;
+      varying vec3 vNormalW;
+      varying vec4 vPineMeta;
+      varying vec3 vPrimary;
+      varying vec3 vBark;
+      varying vec3 vAccent;
+      void main() {
+        float isNeedle = vPineMeta.x;
+        float shade = vPineMeta.y;
+        float seed = vPineMeta.z;
+        vec3 base = vBark;
+        if (isNeedle > 0.5) {
+          float x = vUv.x * 2.0 - 1.0;
+          float h = vUv.y;
+          float reach = 0.88 * pow(max(0.0, 1.0 - h), 0.65) + 0.055;
+          float side = abs(x);
+          float row = fract((h - side * 0.26) * 6.0 + seed * 0.7);
+          float needle = abs(row - 0.5);
+          float needleWidth = 0.36 * (1.0 - side * 0.48);
+          if (side > reach || (side > 0.065 && needle > needleWidth)) discard;
+          base = mix(vPrimary, vAccent, smoothstep(0.60, 0.92, shade) * 0.58 + h * 0.10);
+        }
+        float light = 0.54 + 0.46 * max(0.0, dot(normalize(vNormalW), normalize(uLightDir)));
+        float tone = mix(0.65, 1.10, smoothstep(0.1, 0.9, shade));
+        float bands = mix(0.74, 1.10, step(0.53, light + shade * 0.14));
+        vec3 col = base * (isNeedle > 0.5 ? tone * bands : (0.64 + 0.36 * light));
+        col = mix(col, col * vec3(0.16, 0.24, 0.42), uNightMix * 0.90);
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+
+  const farPines = new THREE.InstancedMesh(pineGeo, pineMat, maxPines);
+  farPines.name = 'LOD2_FarPines';
+  farPines.frustumCulled = false;
+  farPines.castShadow = false;
+  farPines.receiveShadow = false;
+  farPines.count = 0;
+
+  group.add(farTrunks, farCrowns, farBushes, farPines);
 
   const _dummy = new THREE.Object3D();
   const _col = new THREE.Color();
   let treeCount = 0;
   let bushCount = 0;
+  let pineCount = 0;
   let prevTreeCount = 0;
   let prevBushCount = 0;
+  let prevPineCount = 0;
 
   function writeColor(arr, idx, hex) {
     _col.set(hex);
@@ -431,6 +614,7 @@ export function createFarForestBatch({ maxTrees = 2048, maxBushes = 2048 } = {})
     beginFrame() {
       treeCount = 0;
       bushCount = 0;
+      pineCount = 0;
     },
     pushTree(wx, wy, wz, rotY, scale, pal, bareness, phase) {
       if (treeCount >= maxTrees) return;
@@ -468,10 +652,26 @@ export function createFarForestBatch({ maxTrees = 2048, maxBushes = 2048 } = {})
       bushInstMeta[i * 4] = phase;
       bushInstMeta[i * 4 + 1] = 0;
     },
+    pushPine(wx, wy, wz, rotY, scaleX, scaleY, scaleZ, pal, phase) {
+      if (pineCount >= maxPines) return;
+      const i = pineCount++;
+      _dummy.position.set(wx, wy, wz);
+      _dummy.rotation.set(0, rotY, 0);
+      _dummy.scale.set(scaleX, scaleY, scaleZ);
+      _dummy.updateMatrix();
+      farPines.setMatrixAt(i, _dummy.matrix);
+
+      writeColor(pinePrimaryCol, i, pal.pinePrimary || pal.leafMidColor || '#477c59');
+      writeColor(pineBarkCol, i, pal.pineBark || pal.barkColor || '#806044');
+      writeColor(pineAccentCol, i, pal.pineAccent || pal.leafLightColor || '#b5b766');
+      pineInstMeta[i * 4] = phase;
+      pineInstMeta[i * 4 + 1] = 0;
+    },
     endFrame() {
       farTrunks.count = treeCount;
       farCrowns.count = treeCount;
       farBushes.count = bushCount;
+      farPines.count = pineCount;
       if (treeCount > 0 || prevTreeCount > 0) {
         farTrunks.instanceMatrix.needsUpdate = true;
         farCrowns.instanceMatrix.needsUpdate = true;
@@ -490,8 +690,16 @@ export function createFarForestBatch({ maxTrees = 2048, maxBushes = 2048 } = {})
         bushShadowAttr.needsUpdate = true;
         bushMetaAttr.needsUpdate = true;
       }
+      if (pineCount > 0 || prevPineCount > 0) {
+        farPines.instanceMatrix.needsUpdate = true;
+        pinePrimaryAttr.needsUpdate = true;
+        pineBarkAttr.needsUpdate = true;
+        pineAccentAttr.needsUpdate = true;
+        pineMetaAttr.needsUpdate = true;
+      }
       prevTreeCount = treeCount;
       prevBushCount = bushCount;
+      prevPineCount = pineCount;
     },
     updateUniforms({ time, windStrength, windDir, lightDir, nightMix }) {
       sharedUniforms.uTime.value = time ?? 0;
@@ -506,17 +714,20 @@ export function createFarForestBatch({ maxTrees = 2048, maxBushes = 2048 } = {})
     setWireframe(v) {
       trunkMat.wireframe = !!v;
       foliageMat.wireframe = !!v;
+      pineMat.wireframe = !!v;
     },
     stats() {
-      return { trees: treeCount, bushes: bushCount };
+      return { trees: treeCount, pines: pineCount, bushes: bushCount };
     },
     dispose() {
       trunkGeo.dispose();
       crownGeo.dispose();
       bushGeo.dispose();
+      pineGeo.dispose();
       leafTex.dispose();
       trunkMat.dispose();
       foliageMat.dispose();
+      pineMat.dispose();
     },
   };
 }

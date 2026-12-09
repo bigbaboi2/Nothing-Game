@@ -211,7 +211,7 @@ const _R = {
 const QRANK = { low: 0, med: 1, high: 2 };
 
 /** Planar mirror pass for watercolor trees, wooden bridges, Konoha, and sky life. */
-export function renderReflection(renderer, scene, camera, width, height, quality = 'high') {
+export function renderReflection(renderer, scene, camera, width, height, quality = 'high', force = false) {
   const w = waterConfig();
   const m = { ...WATER_DEFAULTS.mirror, ...(w.mirror || {}) };
   const U = REFLECT.uniforms;
@@ -219,7 +219,7 @@ export function renderReflection(renderer, scene, camera, width, height, quality
   REFLECT.calls = 0;
   U.uRefl.value.x = 0;
   _R.frames++;
-  if (w.enabled === false || m.enabled === false || REFLECT.count === 0 || _R.frames < 3) return;
+  if (w.enabled === false || m.enabled === false || REFLECT.count === 0 || (!force && _R.frames < 3)) return;
   if ((QRANK[quality] ?? 2) < (QRANK[m.minQuality] ?? 1) || !camera.isPerspectiveCamera) return;
   camera.updateMatrixWorld();
   _R.camPos.setFromMatrixPosition(camera.matrixWorld);

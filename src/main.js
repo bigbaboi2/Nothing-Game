@@ -32,6 +32,7 @@ import { createPainterlyGrass } from './watercolor/grass.js';
 import { createWatercolorHorizon } from './watercolor/horizon.js';
 import { createDevPanel } from './ui/devpanel.js';
 import { createKonohaPanel } from './ui/konohapanel.js';
+import { createSmartHud } from './ui/hud.js';
 
 const hypot2 = (a, b) => Math.sqrt(a * a + b * b);
 
@@ -116,7 +117,7 @@ async function boot() {
   const follow = createFollowCamera({ aspect: window.innerWidth / Math.max(1, window.innerHeight) });
   const post = createPost({ renderer, scene, camera: follow.camera, quality });
   const audio = createPaperAudio({ muted });
-  const music = createMusic({ audio });
+  const music = createMusic({ audio, deferWarmup: !isCapture });
   music.setScene((!isCapture && !pendingEnterSaveId) ? 'menu' : 'game');
   const leafAudio = createLeafAudio({ audio });
 
@@ -151,6 +152,10 @@ async function boot() {
   let ready = false;
   let camTransT = 1;
   let camTransDir = 'in'; // 'in' (menu -> play) | 'out' (play -> menu)
+  let menuEntrancePending = !isCapture && !pendingEnterSaveId;
+  let smoothFrames = 0;
+  let entranceElapsed = 0;
+  let warmupMusicTimer = 0;
   let menuUI = null;
   let loop = null;
   let game = null;
@@ -188,7 +193,16 @@ async function boot() {
 
   function enterPlayWithFade(saveEntry, snapPlayerToSave = false) {
     if (!game || !traveller) return;
+    if (menuEntrancePending) {
+      menuEntrancePending = false;
+      traveller.konoha.snapAssembled();
+    }
+    if (warmupMusicTimer) {
+      clearTimeout(warmupMusicTimer);
+      warmupMusicTimer = 0;
+    }
     audio.unlock();
+    music.setWarmupAllowed(true);
     music.setScene('game');
     if (saveEntry) {
       game.progress.bindSave(saveEntry);
@@ -332,30 +346,40 @@ async function boot() {
   watercolorHorizon = wcCfg.enabled ? createWatercolorHorizon({ scene, wfc, lights, daynight }) : null;
   follow.setAssistGate(() => mode !== 'playing' || game.modal());
 
-  // ---- First-person mouse-look toggle ----
+  // ---- First-person HUD hint + Smart Contextual HUD ----
   const fpHintStyle = document.createElement('style');
   fpHintStyle.textContent = `
 #pt-fp-hint {
   position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 8200;
   padding: 6px 14px; border-radius: 999px;
-  background: rgba(11, 20, 16, 0.82); color: #dce7ef;
-  border: 1px solid rgba(154, 214, 140, 0.25);
-  font: 600 11.5px/1.2 ui-monospace, SFMono-Regular, Consolas, monospace;
+  background: rgba(22, 26, 21, 0.84); color: #efe7d3;
+  border: 1px solid rgba(226, 214, 186, 0.28);
+  font: 500 12px/1.25 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   pointer-events: none; user-select: none; display: none;
-  backdrop-filter: blur(8px); box-shadow: 0 4px 16px rgba(0, 0, 0, 0.42);
+  backdrop-filter: blur(8px); box-shadow: 0 8px 24px rgba(8, 10, 7, 0.42);
+  white-space: nowrap;
 }
 #pt-fp-hint.on { display: block; }
-#pt-fp-hint.active { border-color: rgba(136, 223, 78, 0.72); color: #d8f8c8; }
+#pt-fp-hint.active { border-color: rgba(154, 184, 134, 0.65); color: #f4ebd4; }
 `;
   document.head.appendChild(fpHintStyle);
   const fpHintEl = document.createElement('div');
   fpHintEl.id = 'pt-fp-hint';
   document.body.appendChild(fpHintEl);
 
+  const smartHud = createSmartHud({ i18n, settingsStore });
+  function showToast(keyOrMsg, dur = 3.5, vars = null) {
+    smartHud.notify(keyOrMsg, dur, vars);
+  }
+
   let fpMouseLook = false;
   let fpPointerLocked = false;
   let fpLastX = null;
   let fpLastY = null;
+  let creaturePointerLocked = false;
+  let creatureManualUnlock = false;
+  let justExitedCreatureAt = 0;
+  const _creatureTarget = new THREE.Vector3();
 
   function syncFpHint() {
     const inFp = mode === 'playing' && follow.isFirstPerson;
@@ -390,33 +414,129 @@ async function boot() {
     syncFpHint();
   }
 
+  function syncCreatureOrbitCam(announce = false) {
+    const ctrl = traveller.getControlledCreature ? traveller.getControlledCreature() : null;
+    if (ctrl) {
+      if (follow.isFirstPerson) {
+        views.set(0, true);
+        syncFpHint();
+      }
+      const cPos = traveller.getControlledTargetPos(_creatureTarget);
+      follow.setCreatureOrbit(true, cPos);
+      if (announce) {
+        const key = ctrl.kind === 'butterfly'
+          ? 'toast.controlButterfly'
+          : ctrl.kind === 'bird'
+            ? 'toast.controlBird'
+            : 'toast.controlLeafkin';
+        showToast(key, 4.6, { name: ctrl.name });
+      }
+    } else {
+      const wasOrbit = follow.isCreatureOrbit;
+      follow.setCreatureOrbit(false);
+      if (document.pointerLockElement === canvas && creaturePointerLocked) {
+        creatureManualUnlock = true;
+        try { document.exitPointerLock(); } catch {}
+      }
+      creaturePointerLocked = false;
+      creatureOrbitPtr = null;
+      if (announce && wasOrbit) {
+        showToast('toast.controlKonoha', 3.4);
+      }
+    }
+  }
+
+  function exitCreatureControl(announce = true) {
+    const had = traveller.returnToKonoha ? traveller.returnToKonoha() : false;
+    if (had || follow.isCreatureOrbit) {
+      syncCreatureOrbitCam(announce);
+      justExitedCreatureAt = performance.now();
+      return true;
+    }
+    return false;
+  }
+
   document.addEventListener('pointerlockchange', () => {
     const locked = document.pointerLockElement === canvas;
     if (locked) {
-      fpPointerLocked = true;
-    } else if (fpPointerLocked) {
-      fpPointerLocked = false;
-      if (fpMouseLook) setFpMouseLook(false, false);
+      if (follow.isCreatureOrbit) {
+        creaturePointerLocked = true;
+      } else {
+        fpPointerLocked = true;
+      }
+    } else {
+      if (creaturePointerLocked) {
+        creaturePointerLocked = false;
+        if (creatureManualUnlock) {
+          creatureManualUnlock = false;
+        } else if (traveller.getControlledCreature && traveller.getControlledCreature()) {
+          exitCreatureControl(true);
+        }
+      }
+      if (fpPointerLocked) {
+        fpPointerLocked = false;
+        if (fpMouseLook) setFpMouseLook(false, false);
+      }
     }
   });
 
-  // Free camera: wheel zoom + right/middle-button drag to orbit; First-person: middle-click toggles mouse look.
+  // Free camera: wheel zoom + right/middle-button drag to orbit; First-person: middle-click toggles mouse look;
+  // Creature orbit: left-click locks cursor for orbit, middle-click unlocks cursor without exiting creature, wheel zooms.
   let orbitPtr = null;
   let orbitX = 0;
   let orbitY = 0;
+  let creatureOrbitPtr = null;
+  let creatureOrbitX = 0;
+  let creatureOrbitY = 0;
   canvas.addEventListener('mousedown', (e) => {
-    if (follow.isFirstPerson && e.button === 1) e.preventDefault();
+    if ((follow.isFirstPerson || follow.isCreatureOrbit) && e.button === 1) e.preventDefault();
   });
   canvas.addEventListener('auxclick', (e) => {
-    if (follow.isFirstPerson && e.button === 1) e.preventDefault();
+    if ((follow.isFirstPerson || follow.isCreatureOrbit) && e.button === 1) e.preventDefault();
   });
   canvas.addEventListener('wheel', (e) => {
-    if (mode !== 'playing' || game.modal() || follow.isFirstPerson || !settingsStore.freecam) return;
+    if (mode !== 'playing' || game.modal()) return;
+    if (follow.isCreatureOrbit) {
+      e.preventDefault();
+      follow.addCreatureZoom(Math.sign(e.deltaY) * 0.45);
+      return;
+    }
+    if (follow.isFirstPerson || !settingsStore.freecam) return;
     e.preventDefault();
     follow.addZoom(Math.sign(e.deltaY) * 1.15);
   }, { passive: false });
   canvas.addEventListener('pointerdown', (e) => {
     if (mode !== 'playing' || game.modal()) return;
+    if (follow.isCreatureOrbit) {
+      if (devPanel.open() || konohaPanel.open()) return;
+      if (e.button === 0) {
+        if (typeof canvas.requestPointerLock === 'function' && document.pointerLockElement !== canvas) {
+          creaturePointerLocked = true;
+          try {
+            const res = canvas.requestPointerLock();
+            if (res && typeof res.catch === 'function') res.catch(() => { creaturePointerLocked = false; });
+          } catch { creaturePointerLocked = false; }
+        }
+      } else if (e.button === 1) {
+        e.preventDefault();
+        if (document.pointerLockElement === canvas) {
+          creatureManualUnlock = true;
+          try { document.exitPointerLock(); } catch {}
+        } else if (typeof canvas.requestPointerLock === 'function') {
+          creaturePointerLocked = true;
+          try {
+            const res = canvas.requestPointerLock();
+            if (res && typeof res.catch === 'function') res.catch(() => { creaturePointerLocked = false; });
+          } catch { creaturePointerLocked = false; }
+        }
+      } else if (e.button === 2) {
+        creatureOrbitPtr = e.pointerId;
+        creatureOrbitX = e.clientX;
+        creatureOrbitY = e.clientY;
+        try { canvas.setPointerCapture(e.pointerId); } catch {}
+      }
+      return;
+    }
     if (follow.isFirstPerson) {
       if (e.button === 1) {
         e.preventDefault();
@@ -432,6 +552,19 @@ async function boot() {
   });
   window.addEventListener('pointermove', (e) => {
     if (mode !== 'playing') return;
+    if (follow.isCreatureOrbit) {
+      if (game.modal() || devPanel.open() || konohaPanel.open()) return;
+      if (document.pointerLockElement === canvas) {
+        follow.addCreatureOrbit(-(e.movementX || 0) * 0.0045, (e.movementY || 0) * 0.0038);
+      } else if (creatureOrbitPtr !== null && e.pointerId === creatureOrbitPtr) {
+        const dx = e.clientX - creatureOrbitX;
+        const dy = e.clientY - creatureOrbitY;
+        creatureOrbitX = e.clientX;
+        creatureOrbitY = e.clientY;
+        follow.addCreatureOrbit(-dx * 0.007, dy * 0.0055);
+      }
+      return;
+    }
     if (follow.isFirstPerson) {
       if (!fpMouseLook || game.modal() || devPanel.open() || konohaPanel.open()) return;
       let dx = 0;
@@ -460,14 +593,21 @@ async function boot() {
     orbitY = e.clientY;
     follow.addOrbit(-dx * 0.28, dy * 0.22);
   });
-  const stopOrbit = (e) => { if (orbitPtr !== null && e.pointerId === orbitPtr) orbitPtr = null; };
+  const stopOrbit = (e) => {
+    if (orbitPtr !== null && e.pointerId === orbitPtr) orbitPtr = null;
+    if (creatureOrbitPtr !== null && e.pointerId === creatureOrbitPtr) creatureOrbitPtr = null;
+  };
   window.addEventListener('pointerup', stopOrbit);
   window.addEventListener('pointercancel', stopOrbit);
-  window.addEventListener('blur', () => { if (fpMouseLook) setFpMouseLook(false, false); });
+  window.addEventListener('blur', () => {
+    if (fpMouseLook) setFpMouseLook(false, false);
+    creatureOrbitPtr = null;
+  });
 
   function pauseGame() {
     if (mode !== 'playing') return;
     if (fpMouseLook) setFpMouseLook(false, false);
+    exitCreatureControl(false);
     game.progress.saveNow();
     mode = 'paused';
     controls.setEnabled(false);
@@ -494,6 +634,7 @@ async function boot() {
   function quitToMenu() {
     if (mode !== 'paused' && mode !== 'playing') return;
     if (fpMouseLook) setFpMouseLook(false, false);
+    exitCreatureControl(false);
     game.progress.saveNow();
     if (menuUI) menuUI.showPauseMenu(false);
     audio.setPaused(false);
@@ -524,6 +665,15 @@ async function boot() {
         return;
       }
       if (mode === 'playing') {
+        if (traveller.getControlledCreature && traveller.getControlledCreature()) {
+          e.preventDefault();
+          exitCreatureControl(true);
+          return;
+        }
+        if (performance.now() - justExitedCreatureAt < 180) {
+          e.preventDefault();
+          return;
+        }
         e.preventDefault();
         pauseGame();
         return;
@@ -537,8 +687,14 @@ async function boot() {
 
     if (mode !== 'playing' || game.modal()) return;
     if (e.code === 'KeyN') daynight.toggle();
-    else if (e.code === 'KeyV') views.next();
-    else if (e.code === 'KeyR' && settingsStore.freecam) follow.resetCamera();
+    else if (e.code === 'KeyV') {
+      if (follow.isCreatureOrbit) exitCreatureControl(false);
+      smartHud.markMastered('exploreMap');
+      views.next();
+    } else if (e.code === 'KeyP') {
+      settingsStore.setFreecam(!settingsStore.freecam);
+      showToast(settingsStore.freecam ? 'toast.freecamOn' : 'toast.freecamOff', 3.0);
+    }
   });
 
   // Tab visibility: save progress and pause rendering/logo when tab is hidden
@@ -570,12 +726,15 @@ async function boot() {
     nearTree: null,
     nearTrunk: null,
     nearBush: null,
+    allowIdleKin: true,
     jumpPressed: false,
     jumpHeld: false,
     gust: false,
     assemble: false,
     dance: false,
     sprout: false,
+    pileStyle: false,
+    idleArt: false,
   };
   let prevFp = false;
   let savedTravellerVis = true;
@@ -586,6 +745,9 @@ async function boot() {
     const input = controls.getInput(dt) || idle;
     const actions = controls.consumeActions ? controls.consumeActions() : null;
     const modalOpen = mode !== 'playing' || game.modal();
+    if (modalOpen && follow.isCreatureOrbit) {
+      exitCreatureControl(false);
+    }
 
     _sunDir.copy(lights.key.position).sub(lights.key.target.position);
     if (_sunDir.lengthSq() > 1e-6) _sunDir.normalize();
@@ -599,14 +761,49 @@ async function boot() {
     _travExtra.nearBush = watercolorForest && watercolorForest.nearestBush
       ? watercolorForest.nearestBush(traveller.position.x, traveller.position.z, 1.05)
       : null;
+    _travExtra.allowIdleKin = !modalOpen;
     _travExtra.jumpPressed = !modalOpen && !!(actions && actions.jump);
     _travExtra.jumpHeld = !modalOpen && !!controls.jumpHeld;
     _travExtra.gust = !modalOpen && !!(actions && actions.gust);
     _travExtra.assemble = !modalOpen && !!(actions && actions.assemble);
     _travExtra.dance = !modalOpen && !!(actions && actions.dance);
     _travExtra.sprout = !modalOpen && !!(actions && actions.sprout);
+    _travExtra.pileStyle = !modalOpen && !!(actions && actions.cyclePileStyle);
+    _travExtra.idleArt = !modalOpen && !!(actions && actions.idleArt);
+
+    if (!modalOpen && actions) {
+      if (actions.toggleAutoKin && traveller.toggleAutoSpawnLeafkin) {
+        const on = traveller.toggleAutoSpawnLeafkin();
+        smartHud.markMastered('idleSummon');
+        showToast(on ? 'toast.autoKinOn' : 'toast.autoKinOff', 3.2);
+      }
+      if (actions.toggleManualKin && traveller.toggleLeafkinManual) {
+        const wasActive = traveller.leafkin && traveller.leafkin.isActive();
+        const spawned = traveller.toggleLeafkinManual();
+        smartHud.markMastered('idleSummon');
+        if (wasActive && !spawned) {
+          syncCreatureOrbitCam(false);
+          showToast('toast.manualKinRecall', 3.2);
+        } else if (spawned) {
+          const n = traveller.leafkin ? traveller.leafkin.getActiveCreatures().length : 0;
+          if (n > 0) showToast('toast.manualKinSpawn', 3.2, { n });
+          else showToast('toast.manualKinLow', 3.2);
+        }
+      }
+      if (actions.cycleCreature && traveller.cycleControlTarget) {
+        traveller.cycleControlTarget();
+        smartHud.markMastered('idleTab');
+        syncCreatureOrbitCam(true);
+      }
+      if (actions.cyclePileStyle || actions.idleArt) {
+        smartHud.markMastered('idleArt');
+      }
+    }
 
     traveller.update(dt, modalOpen ? idle : input, _travExtra);
+    if (follow.isCreatureOrbit && !(traveller.getControlledCreature && traveller.getControlledCreature())) {
+      syncCreatureOrbitCam(false);
+    }
     const p = traveller.position;
     const t = state.traveller;
     t.x = p.x; t.y = p.y; t.z = p.z;
@@ -618,6 +815,22 @@ async function boot() {
     state.listener.rightX = _right.x / rl; state.listener.rightZ = _right.z / rl;
 
     world.update(dt, p, traveller.moveDir);
+
+    if (menuEntrancePending && mode === 'menu') {
+      entranceElapsed += dt;
+      if (dt > 0 && dt < 0.035) smoothFrames++;
+      else smoothFrames = 0;
+      if ((smoothFrames >= 4 && entranceElapsed >= 0.22) || entranceElapsed >= 0.65) {
+        menuEntrancePending = false;
+        traveller.triggerAssemble();
+        if (!warmupMusicTimer) {
+          warmupMusicTimer = setTimeout(() => {
+            warmupMusicTimer = 0;
+            music.setWarmupAllowed(true);
+          }, 1200);
+        }
+      }
+    }
 
     if (mode === 'transition_in') {
       camTransT = Math.min(1, camTransT + dt / 0.85);
@@ -637,7 +850,10 @@ async function boot() {
       views.update(dt);
     }
 
-    follow.update(dt, traveller);
+    const creatureFocus = follow.isCreatureOrbit && traveller.getControlledTargetPos
+      ? traveller.getControlledTargetPos(_creatureTarget)
+      : null;
+    follow.update(dt, traveller, creatureFocus);
 
     const fp = follow.isFirstPerson;
     if (fp && !prevFp) {
@@ -665,8 +881,9 @@ async function boot() {
     if (painterlyGrass) painterlyGrass.update(dt, p);
     if (watercolorHorizon) watercolorHorizon.update(dt, p, follow.camera);
 
-    if (mode === 'playing' && leafAudio && traveller.getLeafState) {
-      const ls = traveller.getLeafState();
+    const leafStateNow = traveller.getLeafState ? traveller.getLeafState() : null;
+    if (mode === 'playing' && leafAudio && leafStateNow) {
+      const ls = leafStateNow;
       const fStats = watercolorForest ? watercolorForest.stats() : null;
       leafAudio.update(dt, {
         speed: traveller.speed,
@@ -696,17 +913,29 @@ async function boot() {
         forestDensity: fStats ? Math.min(1, fStats.totalVisible / 24) : 0.45,
         gustTriggered: _travExtra.gust,
         assembleTriggered: _travExtra.assemble,
+        kinSpawned: !!(ls.kinAudioEvents && ls.kinAudioEvents.justSpawned),
+        kinDissolved: !!(ls.kinAudioEvents && ls.kinAudioEvents.justDissolved),
+        kinWade: ls.kinAudioEvents ? ls.kinAudioEvents.wadePeak : 0,
+        kinHop: !!(ls.kinAudioEvents && (ls.kinAudioEvents.controlledJustJumped || ls.kinAudioEvents.controlledJustLanded)),
+        artShift: !!(ls.artShift || (ls.kinAudioEvents && ls.kinAudioEvents.artPoked)),
       });
     }
     materials.update(dt);
     settingsStore.update(dt);
     devPanel.update(dt);
     konohaPanel.update(dt);
+    smartHud.update(dt, {
+      visible: mode === 'playing' && !game.modal() && !devPanel.open() && !konohaPanel.open(),
+      fpActive: follow.isFirstPerson,
+      leafState: leafStateNow,
+      speed: traveller.speed,
+      mapOpen: game.atlasmap.open,
+    });
   }
 
-  function render(dt) {
+  function render(dt, opts) {
     post.setFocus(follow.focusPoint);
-    post.render(dt);
+    post.render(dt, opts);
   }
 
   loop = createLoop({ update, render });
@@ -721,18 +950,45 @@ async function boot() {
     life, game, views, music, audio, settingsStore,
     watercolorForest, painterlyGrass, watercolorHorizon, fpControl, canOpenDev,
   });
-  const konohaPanel = createKonohaPanel({ traveller, fpControl, settingsStore, canOpenDev });
+  const konohaPanel = createKonohaPanel({
+    traveller,
+    fpControl,
+    settingsStore,
+    canOpenDev,
+    i18n,
+    onCreatureControlChanged: (announce = true) => syncCreatureOrbitCam(announce),
+    onNotify: (msg) => showToast(msg, 3.2),
+  });
   window.__atlasDev = devPanel;
   window.__konohaDev = konohaPanel;
   window.__leafpath = {
     get mode() { return mode; },
     get ready() { return ready; },
     get loopRunning() { return loop.running; },
+    get assembleProg() { return traveller.konoha.getAssembleProg ? traveller.konoha.getAssembleProg() : 1; },
     get saveId() { return game.progress.saveId; },
     get mapView() { return game.atlasmap.view; },
     get playerTile() { return { x: traveller.position.x / TILE_SIZE, z: traveller.position.z / TILE_SIZE }; },
     get playerY() { return traveller.position.y; },
     get lifeInfo() { return life ? { mode: life.weatherMode, birdsOnly: life.birdsOnly, densities: life.densities(), stats: life.stats() } : null; },
+    get freecam() { return settingsStore.freecam; },
+    toggleFreecam() { settingsStore.setFreecam(!settingsStore.freecam); return settingsStore.freecam; },
+    getLeafState: () => traveller.getLeafState(),
+    toggleAutoSpawnLeafkin: () => traveller.toggleAutoSpawnLeafkin(),
+    toggleLeafkinManual: (forceOn = null, immediate = true) => {
+      const res = traveller.toggleLeafkinManual(forceOn, immediate);
+      syncCreatureOrbitCam(false);
+      return res;
+    },
+    cycleControlTarget: () => {
+      const res = traveller.cycleControlTarget();
+      syncCreatureOrbitCam(true);
+      return res;
+    },
+    returnToKonoha: () => exitCreatureControl(true),
+    triggerPileStyle: (st = 'random') => traveller.triggerPileStyle(st),
+    triggerIdleArt: (shape = 'random', opts = null) => traveller.triggerIdleArt(shape, opts),
+    hud: smartHud,
     toggleNight() { if (daynight) daynight.toggle(); },
     get musicScene() { return music.scene; },
     get musicTrack() { return music.track; },
@@ -759,6 +1015,7 @@ async function boot() {
   }
   function onUnlockGesture() {
     audio.unlock();
+    music.setWarmupAllowed(true);
     music.refresh();
     syncMenuAudio();
   }
@@ -798,6 +1055,9 @@ async function boot() {
 
   const [sx, sz] = initialPosition();
   traveller.teleport(sx, sz);
+  if (!isCapture && !pendingEnterSaveId) {
+    traveller.prepareEntrance();
+  }
   controls.clearTarget();
 
   if (!isCapture && !pendingEnterSaveId) {
@@ -826,6 +1086,7 @@ async function boot() {
 
   if (menuUI) menuUI.setLoadingProgress(88, i18n.t('loading.shaders'));
   await yieldFrame();
+  traveller.prepareWarmup(true);
   try {
     if (typeof renderer.compileAsync === 'function') {
       await Promise.race([
@@ -837,14 +1098,16 @@ async function boot() {
     }
   } catch (e) {
     console.warn('[atlas] shader precompile fallback', e);
+  } finally {
+    traveller.prepareWarmup(false);
   }
 
   if (menuUI) menuUI.setLoadingProgress(96, i18n.t('loading.firstFrame'));
   await yieldFrame();
-  render(0);
+  render(0, { forceReflect: true });
   await yieldFrame();
   update(1 / 60);
-  render(1 / 60);
+  render(1 / 60, { forceReflect: true });
   await yieldFrame();
 
   ready = true;
@@ -897,6 +1160,9 @@ async function boot() {
   }
 
   loop.start();
+  if (pendingEnterSaveId || isCapture) {
+    music.setWarmupAllowed(true);
+  }
 
   // Error hook stored on window in case outer catch needs it
   window.__leafpathShowError = (err) => {

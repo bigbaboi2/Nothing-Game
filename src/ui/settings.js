@@ -82,7 +82,8 @@ export const DEFAULT_PREFS = {
   weatherIntensity: 1.0,
   cursorVisible: true,
   showFpsHud: false,
-  freecam: false,
+  smartHints: true,
+  freecam: true,
   language: 'en',
   masterMuted: false,
   masterVolume: 0.85,
@@ -341,6 +342,11 @@ export function createSettingsStore({
     DEFAULT_PREFS,
     BASE_QUALITY,
     BASE_DOF,
+    get smartHints() { return prefs.smartHints !== false; },
+    setSmartHints(v) {
+      prefs.smartHints = !!v;
+      save();
+    },
     get freecam() { return !!prefs.freecam; },
     setFreecam(v) {
       prefs.freecam = !!v;

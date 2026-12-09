@@ -604,6 +604,19 @@ export function createTrailSystem(scene) {
     for (const r of ripples) { r.active = false; r.mesh.visible = false; }
   }
 
+  let warmupSaved = null;
+  function prepareWarmup(on) {
+    if (on) {
+      if (warmupSaved) return;
+      const targets = [leaves[0]?.mesh, ripples[0]?.mesh].filter(Boolean);
+      warmupSaved = targets.map((m) => [m, m.visible]);
+      for (const m of targets) m.visible = true;
+    } else if (warmupSaved) {
+      for (const [m, vis] of warmupSaved) m.visible = vis;
+      warmupSaved = null;
+    }
+  }
+
   return {
     spawnLeaf,
     spawnLandingSpill,
@@ -622,11 +635,11 @@ export function createTrailSystem(scene) {
     },
     update,
     clear,
+    prepareWarmup,
     dispose() {
       scene.remove(group);
       for (const g of tileGeos) g.dispose();
       rippleGeo.dispose();
-      leafAtlas.dispose();
       for (const l of leaves) l.mat.dispose();
       for (const a of absorbs) a.mat.dispose();
       for (const r of ripples) r.mat.dispose();

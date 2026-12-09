@@ -709,7 +709,7 @@ export function createPost({ renderer, scene, camera, quality = 'high' }) {
     view: 0,
     stats() { return { calls: sceneCalls, triangles: sceneTris }; },
     /** Render the frame to the canvas (the ONLY place that draws to the default framebuffer). */
-    render(dt) {
+    render(dt, opts = null) {
       resize();
       updateUniforms();
       const full = api.enabled;
@@ -717,7 +717,7 @@ export function createPost({ renderer, scene, camera, quality = 'high' }) {
       renderer.autoClear = true;
 
       // water (shortfall pass): planar mirror pass for the page's water; a no-op unless inked water is in view
-      renderReflection(renderer, scene, camera, width, height, qLevel);
+      renderReflection(renderer, scene, camera, width, height, qLevel, Boolean(opts && opts.forceReflect));
       renderer.autoClear = true;
       renderer.setRenderTarget(T.scene);
       renderer.render(scene, camera);

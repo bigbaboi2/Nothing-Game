@@ -47,6 +47,15 @@ export function createFollowCamera({ aspect = 16 / 9 } = {}) {
   let fpNeedsHeading = false;
   let fpYaw = 180; // north (-Z)
   let fpPitch = -5;
+  let coActive = false;
+  let coYaw = 0.25;
+  let coPitch = 0.34;
+  let coDist = 3.2;
+  let coGoalYaw = 0.25;
+  let coGoalPitch = 0.34;
+  let coGoalDist = 3.2;
+  const coLook = new THREE.Vector3();
+  const CO_TARGET_Y = 0.24;
 
   // ---- sight assist ---------------------------------------------------------------------------
   // When a LARGE piece (house, tower, stall: what world.js make-room cannot tip aside) hides the traveller for longer than
@@ -316,14 +325,82 @@ export function createFollowCamera({ aspect = 16 / 9 } = {}) {
     get focusDistance() { return camera.position.distanceTo(focusPoint); },
     get pose() { return pose; },
     get isFirstPerson() { return fpActive; },
+    get isCreatureOrbit() { return coActive; },
     get firstPersonAngles() { return { yaw: fpYaw, pitch: fpPitch }; },
     /** Pause sight assist when fn() returns true, such as while the atlas page is open. */
     setAssistGate(fn) { gate = fn || null; },
+    setCreatureOrbit(active, targetPos = null) {
+      const next = !!active;
+      if (next && !coActive) {
+        coActive = true;
+        if (targetPos) {
+          coLook.copy(target);
+          const dx = camera.position.x - targetPos.x;
+          const dz = camera.position.z - targetPos.z;
+          const dy = camera.position.y - (targetPos.y + CO_TARGET_Y);
+          coYaw = Math.atan2(dx, dz);
+          coGoalYaw = coYaw;
+          coDist = Math.min(11.0, Math.max(1.8, Math.hypot(dx, dy, dz) * 0.72));
+          coGoalDist = 3.2;
+          coPitch = Math.min(1.25, Math.max(0.14, Math.atan2(dy, Math.hypot(dx, dz) || 1)));
+          coGoalPitch = 0.34;
+        }
+      } else if (!next && coActive) {
+        coActive = false;
+        target.copy(coLook);
+        prevGoal.copy(coLook);
+        targetVel.set(0, 0, 0);
+        zoneLive = false;
+      }
+    },
+    addCreatureOrbit(dYawRad, dPitchRad) {
+      coGoalYaw += dYawRad;
+      coGoalPitch = Math.min(1.28, Math.max(0.10, coGoalPitch + dPitchRad));
+    },
+    addCreatureZoom(dDist) {
+      coGoalDist = Math.min(11.0, Math.max(1.8, coGoalDist + dDist));
+    },
     addFirstPersonLook(dYawDeg, dPitchDeg) {
       fpYaw += dYawDeg;
       fpPitch = Math.min(48, Math.max(-42, fpPitch + dPitchDeg));
     },
-    update(dt, traveller) {
+    update(dt, traveller, creatureTargetPos = null) {
+      if (coActive && creatureTargetPos) {
+        const ce = dt > 0 ? (1 - Math.exp(-dt * 9.0)) : 1;
+        coYaw += (coGoalYaw - coYaw) * ce;
+        coPitch += (coGoalPitch - coPitch) * ce;
+        coDist += (coGoalDist - coDist) * ce;
+        const feXZ = dt > 0 ? (1 - Math.exp(-dt * 8.5)) : 1;
+        const feY = dt > 0 ? (1 - Math.exp(-dt * 6.5)) : 1;
+        coLook.x += (creatureTargetPos.x - coLook.x) * feXZ;
+        coLook.z += (creatureTargetPos.z - coLook.z) * feXZ;
+        coLook.y += ((creatureTargetPos.y + CO_TARGET_Y) - coLook.y) * feY;
+        const hDist = Math.cos(coPitch) * coDist;
+        camera.position.set(
+          coLook.x + Math.sin(coYaw) * hDist,
+          coLook.y + Math.sin(coPitch) * coDist,
+          coLook.z + Math.cos(coYaw) * hDist,
+        );
+        camera.up.set(0, 1, 0);
+        camera.lookAt(coLook);
+        focusPoint.copy(coLook);
+        target.copy(coLook);
+        const fx = coLook.x - camera.position.x;
+        const fz = coLook.z - camera.position.z;
+        const fl = Math.hypot(fx, fz);
+        if (fl > 1e-4) {
+          state.camForwardX = fx / fl;
+          state.camForwardZ = fz / fl;
+        }
+        state.camPitch = (coPitch * 180) / Math.PI;
+        const wantFov = 40;
+        if (camera.fov !== wantFov) {
+          camera.fov = wantFov;
+          camera.updateProjectionMatrix();
+        }
+        camera.updateMatrixWorld();
+        return;
+      }
       if (fpActive) {
         if (dt > 0) clock += dt;
         placeFirstPerson(traveller);

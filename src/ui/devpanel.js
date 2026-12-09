@@ -189,7 +189,7 @@ export function createDevPanel({
         <strong>GAME CONFIG (F4)</strong>
         <div class="pt-dev-head-acts">
           <button id="pt-q-dn" class="pt-dev-mini" type="button" title="Ngày / Đêm (N)">Đêm</button>
-          <button id="pt-q-free" class="pt-dev-mini" type="button" title="Camera tự do (cuộn / chuột phải / R)">Freecam</button>
+          <button id="pt-q-free" class="pt-dev-mini" type="button" title="Camera tự do (cuộn / chuột phải · phím P)">Freecam</button>
           <button id="pt-q-reset" class="pt-dev-mini" type="button" title="Khôi phục mặc định">Reset</button>
           <button id="pt-dev-close" class="pt-dev-mini" type="button" title="Đóng (F3 / F4 / Esc)">✕</button>
         </div>
@@ -720,7 +720,7 @@ export function createDevPanel({
   viewRow.append(viewLbl, viewCtrlWrap);
   sCamAudio.appendChild(viewRow);
 
-  makeToggleBtn(sCamAudio, 'Camera tự do (Freecam · R reset)', () => settingsStore.freecam, () => settingsStore.setFreecam(!settingsStore.freecam));
+  makeToggleBtn(sCamAudio, 'Camera tự do (Freecam · Phím P)', () => settingsStore.freecam, () => settingsStore.setFreecam(!settingsStore.freecam));
   makeToggleBtn(sCamAudio, 'Nhạc nền (M)', () => music.on, () => music.toggle());
   makeToggleBtn(sCamAudio, 'Âm thanh tổng', () => !audio.muted, () => audio.setMuted(!audio.muted));
   makeToggleBtn(sCamAudio, 'Con trỏ chuột', () => prefs.cursorVisible, () => {
@@ -1173,7 +1173,7 @@ export function createDevPanel({
     const p = traveller.position;
     const biome = world.biomeAt(p.x, p.z);
     const ws = world.stats();
-    const fsStats = watercolorForest ? watercolorForest.stats() : { tree1: 0, tree2: 0, bush: 0, fxActive: 0 };
+    const fsStats = watercolorForest ? watercolorForest.stats() : { tree1: 0, tree2: 0, pine: 0, bush: 0, fxActive: 0 };
     const gsStats = painterlyGrass ? painterlyGrass.stats() : { grassCount: 0, flowerCount: 0 };
     const info = post && post.stats ? post.stats() : renderer.info.render;
 
@@ -1182,7 +1182,7 @@ export function createDevPanel({
       ['Calls', `${info.calls}`],
       ['Tris', `${info.triangles.toLocaleString()}`],
       ['Biome', biome],
-      ['T1/T2/B', `${fsStats.tree1}/${fsStats.tree2}/${fsStats.bush}`],
+      ['T1/T2/P/B', `${fsStats.tree1}/${fsStats.tree2}/${fsStats.pine || 0}/${fsStats.bush}`],
       ['Grass/Flw', `${gsStats.grassCount}/${gsStats.flowerCount}`],
     ];
     kpiGridEl.innerHTML = kpis.map(([k, v]) => `<div class="pt-kpi"><span class="k">${k}</span><span class="v">${v}</span></div>`).join('');

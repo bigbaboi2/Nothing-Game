@@ -244,8 +244,30 @@ export function createControls({ domElement, camera, traveller, world }) {
   let strolling = false;
   let ctrlAlone = false;
   let jumpHeld = false;
-  const pendingActions = { jump: false, gust: false, assemble: false, dance: false, sprout: false };
-  const actionsSnapshot = { jump: false, gust: false, assemble: false, dance: false, sprout: false };
+  const pendingActions = {
+    jump: false,
+    gust: false,
+    assemble: false,
+    dance: false,
+    sprout: false,
+    toggleAutoKin: false,
+    toggleManualKin: false,
+    cycleCreature: false,
+    cyclePileStyle: false,
+    idleArt: false,
+  };
+  const actionsSnapshot = {
+    jump: false,
+    gust: false,
+    assemble: false,
+    dance: false,
+    sprout: false,
+    toggleAutoKin: false,
+    toggleManualKin: false,
+    cycleCreature: false,
+    cyclePileStyle: false,
+    idleArt: false,
+  };
   const applySpeed = () => { state.speedMul = running ? (CONFIG.player.runMul ?? 1.8) : strolling ? (CONFIG.player.slowMul ?? 0.6) : 1; };
   const isTypingTarget = (t) => t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA');
   const onModDown = (e) => {
@@ -258,11 +280,19 @@ export function createControls({ domElement, camera, traveller, world }) {
         firstInput();
         if (!e.repeat) pendingActions.jump = true;
         jumpHeld = true;
+      } else if (e.code === 'Tab') {
+        e.preventDefault();
+        firstInput();
+        if (!e.repeat) pendingActions.cycleCreature = true;
       } else if (!e.repeat) {
         if (e.code === 'KeyG') pendingActions.gust = true;
         else if (e.code === 'KeyH') pendingActions.assemble = true;
         else if (e.code === 'KeyJ') pendingActions.dance = true;
         else if (e.code === 'KeyK') pendingActions.sprout = true;
+        else if (e.code === 'KeyT') pendingActions.toggleAutoKin = true;
+        else if (e.code === 'KeyR') pendingActions.toggleManualKin = true;
+        else if (e.code === 'KeyO') pendingActions.cyclePileStyle = true;
+        else if (e.code === 'KeyL') pendingActions.idleArt = true;
       }
     }
   };
@@ -283,8 +313,9 @@ export function createControls({ domElement, camera, traveller, world }) {
   const onKeyUp = (e) => { down.delete(e.code); };
   const onBlur = () => { down.clear(); activePointer = null; running = false; ctrlAlone = false; jumpHeld = false; applySpeed(); };
   const onVisibility = () => { if (document.hidden) onBlur(); };
+  const isCreatureMode = () => !!(traveller.getControlledCreature && traveller.getControlledCreature());
   const onPointerDown = (e) => {
-    if (!enabled || state.firstPerson) return;
+    if (!enabled || state.firstPerson || isCreatureMode()) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (activePointer !== null && e.pointerId !== activePointer) return; // second finger: ignore
     firstInput();
@@ -293,7 +324,7 @@ export function createControls({ domElement, camera, traveller, world }) {
     pick(e, false);
   };
   const onPointerMove = (e) => {
-    if (!enabled || state.firstPerson) return;
+    if (!enabled || state.firstPerson || isCreatureMode()) return;
     if (activePointer !== null && e.pointerId === activePointer) pick(e, true);
   };
   const onPointerUp = (e) => {
@@ -339,11 +370,21 @@ export function createControls({ domElement, camera, traveller, world }) {
       actionsSnapshot.assemble = pendingActions.assemble;
       actionsSnapshot.dance = pendingActions.dance;
       actionsSnapshot.sprout = pendingActions.sprout;
+      actionsSnapshot.toggleAutoKin = pendingActions.toggleAutoKin;
+      actionsSnapshot.toggleManualKin = pendingActions.toggleManualKin;
+      actionsSnapshot.cycleCreature = pendingActions.cycleCreature;
+      actionsSnapshot.cyclePileStyle = pendingActions.cyclePileStyle;
+      actionsSnapshot.idleArt = pendingActions.idleArt;
       pendingActions.jump = false;
       pendingActions.gust = false;
       pendingActions.assemble = false;
       pendingActions.dance = false;
       pendingActions.sprout = false;
+      pendingActions.toggleAutoKin = false;
+      pendingActions.toggleManualKin = false;
+      pendingActions.cycleCreature = false;
+      pendingActions.cyclePileStyle = false;
+      pendingActions.idleArt = false;
       return actionsSnapshot;
     },
     clearTarget() { if (target) dropTarget(); },

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { BASE_PALETTES, PALETTE_KEYS } from '../src/watercolor/palettes.js';
 import { createTrailSystem } from './shared/trails.js';
+import { createLeafkinManager, calcKinCountFromResource } from './shared/leafkin.js';
 import { createKonoha } from './personas/konoha.js';
 
 const POND_POS = new THREE.Vector2(4.5, -2.0);
@@ -47,17 +48,30 @@ scene.add(hemi);
 
 const sunDir = new THREE.Vector3(-10, 16, 8).normalize();
 const keyLight = new THREE.DirectionalLight('#fff2d4', 2.2);
+const SHADOW_EXTENT = 7.5;
+const SHADOW_MAP_SIZE = 2048;
 keyLight.position.copy(sunDir).multiplyScalar(20);
 keyLight.castShadow = true;
-keyLight.shadow.mapSize.set(2048, 2048);
-keyLight.shadow.camera.left = -17;
-keyLight.shadow.camera.right = 17;
-keyLight.shadow.camera.top = 17;
-keyLight.shadow.camera.bottom = -17;
+keyLight.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
+keyLight.shadow.camera.left = -SHADOW_EXTENT;
+keyLight.shadow.camera.right = SHADOW_EXTENT;
+keyLight.shadow.camera.top = SHADOW_EXTENT;
+keyLight.shadow.camera.bottom = -SHADOW_EXTENT;
 keyLight.shadow.camera.near = 1;
-keyLight.shadow.camera.far = 45;
-keyLight.shadow.bias = -0.0005;
-scene.add(keyLight);
+keyLight.shadow.camera.far = 42;
+keyLight.shadow.bias = -0.00035;
+keyLight.shadow.normalBias = 0.018;
+keyLight.shadow.radius = 3.2;
+scene.add(keyLight, keyLight.target);
+
+const fillLight = new THREE.DirectionalLight('#a6d4ff', 0.55);
+fillLight.position.set(-sunDir.x * 16, 8, -sunDir.z * 16);
+scene.add(fillLight);
+
+const WORLD_UP = new THREE.Vector3(0, 1, 0);
+const _shadowLr = new THREE.Vector3().crossVectors(WORLD_UP, sunDir).normalize();
+const _shadowLu = new THREE.Vector3().crossVectors(sunDir, _shadowLr).normalize();
+const _shadowCenter = new THREE.Vector3();
 
 // ---- Painterly Watercolor Meadow Ground ----
 const groundGeo = new THREE.PlaneGeometry(42, 42, 1, 1);
@@ -120,12 +134,13 @@ const groundMat = new THREE.ShaderMaterial({
       vec3 shoreCol = mix(vec3(0.84, 0.74, 0.52), vec3(0.15, 0.18, 0.25), uNightMix);
       col = mix(col, shoreCol, shoreMask * 0.88);
 
-      vec3 sd = normalize(uSunDir);
-      vec2 pOff = vWorldXZ - (uPlayerPos.xz + sd.xz * -0.18 * (0.35 + uPlayerPos.y * 0.5));
+      vec2 pOff = vWorldXZ - uPlayerPos.xz;
       float pDist = length(pOff);
       float shadowCap = max(0.24, uShadowRadius - uPlayerPos.y * 0.08);
-      float playerShadow = 1.0 - smoothstep(shadowCap * 0.35, shadowCap * 1.38, pDist) * (0.50 - uNightMix * 0.22);
+      float playerShadow = 1.0 - smoothstep(shadowCap * 0.30, shadowCap * 1.32, pDist) * (0.26 - uNightMix * 0.14);
       col *= playerShadow;
+      float lanternPool = exp(-pDist * pDist * 1.45) * uNightMix * 0.42 * (1.0 - smoothstep(0.0, 2.2, uPlayerPos.y));
+      col += vec3(0.46, 0.34, 0.12) * lanternPool;
 
       float edgeDist = length(vWorldXZ);
       float edgeFade = smoothstep(uArenaHalf - 4.0, uArenaHalf - 0.2, edgeDist);
@@ -138,6 +153,14 @@ const groundMat = new THREE.ShaderMaterial({
   toneMapped: true,
 });
 scene.add(new THREE.Mesh(groundGeo, groundMat));
+
+const shadowMat = new THREE.ShadowMaterial({ color: new THREE.Color('#182b34'), opacity: 0.40 });
+shadowMat.depthWrite = false;
+const shadowReceiver = new THREE.Mesh(groundGeo, shadowMat);
+shadowReceiver.position.y = 0.006;
+shadowReceiver.receiveShadow = true;
+shadowReceiver.renderOrder = 1;
+scene.add(shadowReceiver);
 
 // ---- Scenic Reflective Pond ----
 const pondGeo = new THREE.CircleGeometry(POND_RADIUS, 44);
@@ -218,6 +241,7 @@ const trails = createTrailSystem(scene);
 trails.setWater(POND_POS.x, POND_POS.y, POND_RADIUS);
 const konoha = createKonoha();
 scene.add(konoha.group);
+const leafkin = createLeafkinManager(scene, ARENA_RADIUS);
 
 // ---- Player Controller & State ----
 const player = {
@@ -240,6 +264,11 @@ let autoGlideLeft = 0;
 let simMove = null; // { vx, vz, running } optional programmatic movement for testing
 const simOrbit = { active: false, running: true, radius: 6.2 };
 let smoothCamHoverY = 0;
+const smoothCamLookXZ = new THREE.Vector2(0, 0);
+let controlledCreatureId = null; // null = Konoha, else 'leafkin-0'..'bird-1'
+let selectedKinBehavior = 'auto';
+let leafkinJumpQueued = false;
+let autoSpawnedIdleKin = false;
 
 let nightMode = false;
 let nightMix = 0;
@@ -270,10 +299,24 @@ document.getElementById('p-desc').textContent = konoha.description;
 
 const resBarEl = document.getElementById('res-bar');
 const resPctEl = document.getElementById('res-pct');
+const resSliderEl = document.getElementById('res-slider');
+const kinCapHintEl = document.getElementById('kin-cap-hint');
 const boostBarEl = document.getElementById('boost-bar');
 const boostPctEl = document.getElementById('boost-pct');
 const btnBoostSim = document.getElementById('btn-boost-sim');
 const statusHintEl = document.getElementById('status-hint');
+const tabHintEl = document.getElementById('tab-hint');
+const controlBadgeEl = document.getElementById('control-badge');
+const btnLeafkinToggle = document.getElementById('btn-leafkin-toggle');
+
+let tabHintTimer = 0;
+let resSliderDragging = false;
+resSliderEl.addEventListener('pointerdown', () => { resSliderDragging = true; });
+window.addEventListener('pointerup', () => { resSliderDragging = false; });
+resSliderEl.addEventListener('input', () => {
+  const minL = konoha.getMinResource ? konoha.getMinResource() : 0.06;
+  player.leaves = Math.max(minL, Math.min(1.0, Number(resSliderEl.value) / 100));
+});
 
 let selectedExpr = 'random';
 let selectedCircleMode = 'random';
@@ -453,6 +496,116 @@ document.getElementById('btn-leaf-reset').addEventListener('click', () => {
   syncLeafDevUI();
 });
 
+function showTabHint(target) {
+  if (!target) {
+    tabHintEl.innerHTML = '🍃 Đang lái: <b>Konoha (Chính)</b> · WASD chạy · Shift >3s Boost xoáy · Space nhảy/lướt · Tab đổi';
+  } else if (target.kind === 'butterfly') {
+    tabHintEl.innerHTML = `🦋 Đang lái: <b>${target.name}</b> · WASD bay lượn · Giữ Space vỗ cánh cao hơn · Tab đổi · Esc về Konoha`;
+  } else if (target.kind === 'bird') {
+    tabHintEl.innerHTML = `🐦 Đang lái: <b>${target.name}</b> · WASD sải cánh · Giữ Space bay vút cao · Tab đổi · Esc về Konoha`;
+  } else {
+    tabHintEl.innerHTML = `🌱 Đang lái: <b>${target.name}</b> · WASD đi chậm tự nhiên · Space nhảy · Lội qua đống lá Konoha · Tab đổi · Esc về Konoha`;
+  }
+  tabHintEl.classList.add('on');
+  tabHintTimer = 4.6;
+}
+
+function updateControlUI(showToast = false) {
+  const list = leafkin.getActiveCreatures();
+  const activeTarget = controlledCreatureId ? list.find((c) => c.id === controlledCreatureId) : null;
+  if (!activeTarget) {
+    controlledCreatureId = null;
+    controlBadgeEl.textContent = 'Konoha (Chính)';
+    if (document.pointerLockElement === canvas) document.exitPointerLock?.();
+  } else {
+    controlBadgeEl.textContent = `${activeTarget.name} (Tab)`;
+  }
+  if (showToast) showTabHint(activeTarget || null);
+  const nKin = leafkin.getKinCount();
+  const capKin = calcKinCountFromResource(player.leaves);
+  kinCapHintEl.textContent = `Tối đa ${capKin}/5 bé tý hon`;
+  btnLeafkinToggle.textContent = leafkin.isActive() ? `Thu Sinh Vật (${nKin} bé · T)` : `Gọi Sinh Vật (max ${capKin} · T)`;
+  btnLeafkinToggle.classList.toggle('active', leafkin.isActive());
+}
+
+function returnToKonoha() {
+  if (controlledCreatureId === null) return;
+  controlledCreatureId = null;
+  updateControlUI(true);
+}
+
+function toggleLeafkinSpawn(forceOn = null, immediate = false) {
+  const want = forceOn === null ? !leafkin.isActive() : !!forceOn;
+  if (want) {
+    konoha.setForcePile(true);
+    leafkin.spawn(konoha.group.position, player.leaves, selectedKinBehavior, immediate, konoha.sampleAbsorbedLeafColors);
+  } else {
+    leafkin.dissolveAll();
+    controlledCreatureId = null;
+  }
+  updateControlUI(false);
+}
+
+function cycleControlTarget() {
+  if (!leafkin.isActive()) {
+    konoha.setForcePile(true);
+    leafkin.spawn(konoha.group.position, player.leaves, selectedKinBehavior, true, konoha.sampleAbsorbedLeafColors);
+  } else {
+    leafkin.forceReleaseAllPending();
+  }
+  const list = leafkin.getActiveCreatures();
+  if (list.length === 0) {
+    controlledCreatureId = null;
+    updateControlUI(true);
+    return;
+  }
+  if (!controlledCreatureId) {
+    controlledCreatureId = list[0].id;
+  } else {
+    const idx = list.findIndex((c) => c.id === controlledCreatureId);
+    controlledCreatureId = (idx >= 0 && idx + 1 < list.length) ? list[idx + 1].id : null;
+  }
+  updateControlUI(true);
+}
+
+btnLeafkinToggle.addEventListener('click', () => toggleLeafkinSpawn());
+document.getElementById('btn-tab-switch').addEventListener('click', () => cycleControlTarget());
+
+document.querySelectorAll('[data-mound]').forEach((b) => {
+  b.addEventListener('click', () => {
+    const st = b.dataset.mound || 'random';
+    document.querySelectorAll('[data-mound]').forEach((x) => x.classList.toggle('active', x === b));
+    konoha.triggerPileStyle(st);
+  });
+});
+
+document.querySelectorAll('[data-animal]').forEach((b) => {
+  b.addEventListener('click', () => {
+    const an = b.dataset.animal || 'butterfly';
+    document.querySelectorAll('[data-expr], [data-animal]').forEach((x) => x.classList.toggle('active', x === b));
+    triggerQuickIdleArt(an, { circleMode: 'sweep' });
+  });
+});
+
+document.querySelectorAll('[data-kin]').forEach((b) => {
+  b.addEventListener('click', () => {
+    selectedKinBehavior = b.dataset.kin || 'auto';
+    document.querySelectorAll('[data-kin]').forEach((x) => x.classList.toggle('active', x === b));
+    if (selectedKinBehavior === 'climb_art' && konoha.getIdleArtState() === 'idle') {
+      triggerQuickIdleArt('smiley', { circleMode: 'sweep' });
+    }
+    if (!leafkin.isActive()) {
+      konoha.setForcePile(true);
+      leafkin.spawn(konoha.group.position, player.leaves, selectedKinBehavior, true, konoha.sampleAbsorbedLeafColors);
+    } else {
+      leafkin.setKinBehavior(selectedKinBehavior);
+    }
+    updateControlUI(false);
+  });
+});
+
+updateControlUI();
+
 document.querySelectorAll('button.btn').forEach((b) => b.addEventListener('click', () => b.blur()));
 
 syncLeafDevUI();
@@ -463,8 +616,20 @@ const keys = new Set();
 window.addEventListener('keydown', (e) => {
   if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return;
   if (e.code === 'Space') e.preventDefault();
+  if (e.code === 'Tab') {
+    e.preventDefault();
+    if (!e.repeat) cycleControlTarget();
+    return;
+  }
+  if (e.code === 'Escape' && controlledCreatureId) {
+    e.preventDefault();
+    if (!e.repeat) returnToKonoha();
+    return;
+  }
   keys.add(e.code);
   if (e.code === 'KeyN' && !e.repeat) nightMode = !nightMode;
+  if (e.code === 'KeyT' && !e.repeat) toggleLeafkinSpawn();
+  if (e.code === 'KeyP' && !e.repeat) konoha.triggerPileStyle('random');
   if (e.code === 'KeyG' && !e.repeat) konoha.triggerGust();
   if (e.code === 'KeyH' && !e.repeat) konoha.triggerAssemble();
   if (e.code === 'KeyJ' && !e.repeat) konoha.triggerDance();
@@ -476,8 +641,9 @@ window.addEventListener('keydown', (e) => {
     triggerQuickIdleArt(selectedExpr, { circleMode: 'train' });
   }
   if (e.code === 'KeyB' && !e.repeat) toggleBoostSim();
-  if (e.code === 'Space' && !e.repeat && !player.isJumping) {
-    startJump(0);
+  if (e.code === 'Space' && !e.repeat) {
+    if (controlledCreatureId) leafkinJumpQueued = true;
+    else if (!player.isJumping) startJump(0);
   }
 });
 window.addEventListener('keyup', (e) => keys.delete(e.code));
@@ -487,11 +653,19 @@ let dragging = false;
 let prevX = 0;
 let prevY = 0;
 canvas.addEventListener('pointerdown', (e) => {
+  if (controlledCreatureId && canvas.requestPointerLock && document.pointerLockElement !== canvas) {
+    canvas.requestPointerLock().catch?.(() => {});
+  }
   dragging = true;
   prevX = e.clientX;
   prevY = e.clientY;
 });
 window.addEventListener('pointermove', (e) => {
+  if (document.pointerLockElement === canvas) {
+    cam.goalYaw -= (e.movementX || 0) * 0.0045;
+    cam.goalPitch = Math.min(1.28, Math.max(0.12, cam.goalPitch + (e.movementY || 0) * 0.0038));
+    return;
+  }
   if (!dragging) return;
   const dx = e.clientX - prevX;
   const dy = e.clientY - prevY;
@@ -501,6 +675,14 @@ window.addEventListener('pointermove', (e) => {
   cam.goalPitch = Math.min(1.28, Math.max(0.12, cam.goalPitch + dy * 0.006));
 });
 window.addEventListener('pointerup', () => { dragging = false; });
+let wasPointerLocked = false;
+document.addEventListener('pointerlockchange', () => {
+  const locked = document.pointerLockElement === canvas;
+  if (wasPointerLocked && !locked && controlledCreatureId) {
+    returnToKonoha();
+  }
+  wasPointerLocked = locked;
+});
 canvas.addEventListener(
   'wheel',
   (e) => {
@@ -534,6 +716,10 @@ function tick(now) {
 
   keyLight.intensity = THREE.MathUtils.lerp(2.2, 0.55, nightMix);
   keyLight.color.set('#fff2d4').lerp(new THREE.Color('#7ca3f5'), nightMix);
+  fillLight.intensity = THREE.MathUtils.lerp(0.55, 0.24, nightMix);
+  fillLight.color.set('#a6d4ff').lerp(new THREE.Color('#476bb5'), nightMix);
+  shadowMat.opacity = THREE.MathUtils.lerp(0.40, 0.16, nightMix);
+  shadowMat.color.set('#182b34').lerp(new THREE.Color('#091326'), nightMix);
   hemi.intensity = THREE.MathUtils.lerp(0.85, 0.34, nightMix);
   hemi.color.set('#dff4ff').lerp(new THREE.Color('#3b569e'), nightMix);
   hemi.groundColor.set('#6d9454').lerp(new THREE.Color('#13213d'), nightMix);
@@ -588,9 +774,11 @@ function tick(now) {
     wz = -ix * sy + iz * cy;
   }
 
+  const controllingKonoha = !controlledCreatureId;
   const prevSpeed = Math.hypot(player.vel.x, player.vel.y);
   const hasMoveInput = ilen > 0 || (simOrbit.active && simOrbit.running) || (simMove && (simMove.vx !== 0 || simMove.vz !== 0));
-  const sprintInput = isRunning && hasMoveInput;
+  const konohaMoveInput = controllingKonoha && hasMoveInput;
+  const sprintInput = controllingKonoha && isRunning && hasMoveInput;
   const speedOk = player.isJumping
     ? prevSpeed > 2.2
     : (prevSpeed > 3.0 || (player.sprintCharge > 0 && prevSpeed > 2.4));
@@ -610,9 +798,11 @@ function tick(now) {
   const maxSpeed = isRunning ? baseMaxSpeed * (1 + 0.15 * player.sprintBoost) : baseMaxSpeed;
   player.currentMaxSpeed = maxSpeed;
 
-  const accel = 1 - Math.exp(-dt * (hasMoveInput ? 6.5 : 4.2));
-  player.vel.x += (wx * maxSpeed - player.vel.x) * accel;
-  player.vel.y += (wz * maxSpeed - player.vel.y) * accel;
+  const kWx = controllingKonoha ? wx : 0;
+  const kWz = controllingKonoha ? wz : 0;
+  const accel = 1 - Math.exp(-dt * (konohaMoveInput ? 6.5 : 4.2));
+  player.vel.x += (kWx * maxSpeed - player.vel.x) * accel;
+  player.vel.y += (kWz * maxSpeed - player.vel.y) * accel;
 
   player.pos.x += player.vel.x * dt;
   player.pos.z += player.vel.y * dt;
@@ -651,10 +841,20 @@ function tick(now) {
   }
 
   const speed = Math.hypot(player.vel.x, player.vel.y);
-  if (speed > 0.14 || player.isJumping) {
+  if (speed > 0.24 || player.isJumping) {
     player.idleTime = 0;
+    autoSpawnedIdleKin = false;
+    // When main Konoha moves, all idle leaf creatures dissolve gently into leaves flying back into Konoha!
+    if (controllingKonoha && leafkin.isActive()) {
+      leafkin.dissolveAll(player.pos, trails, konoha.config.leafLight);
+      updateControlUI();
+    }
   } else {
     player.idleTime += dt;
+    if (player.idleTime > 7.5 && !autoSpawnedIdleKin && !leafkin.isActive() && konoha.getIdleArtState() === 'idle') {
+      autoSpawnedIdleKin = true;
+      toggleLeafkinSpawn(true);
+    }
   }
 
   // Find nearest biome tree for leaf absorption
@@ -678,7 +878,11 @@ function tick(now) {
   }
 
   const pct = Math.round(player.leaves * 100);
+  const lentFloat = leafkin.getBorrowedLeafCount ? leafkin.getBorrowedLeafCount() : 0;
+  const lent = Math.round(lentFloat);
+  const totalLeaves = Math.round(Math.max(16, player.leaves * konoha.config.leafCount));
   const activeCount = Math.round(konoha.getActiveLeafCount ? konoha.getActiveLeafCount() : Math.max(16, player.leaves * konoha.config.leafCount));
+  const moundPct = Math.max(0, Math.min(100, Math.round((activeCount / Math.max(1, konoha.config.leafCount)) * 100)));
   if (nearTree) {
     statusHintEl.textContent =
       player.leaves < 0.998
@@ -688,8 +892,16 @@ function tick(now) {
   } else {
     statusHintEl.className = '';
   }
-  resBarEl.style.width = `${pct}%`;
-  resPctEl.textContent = `${pct}% (${activeCount} lá)`;
+  resBarEl.style.width = `${moundPct}%`;
+  resPctEl.textContent = lent > 0
+    ? `${moundPct}% (${activeCount}/${totalLeaves} lá · -${lent} sinh vật)`
+    : `${pct}% (${activeCount} lá)`;
+  if (!resSliderDragging) resSliderEl.value = String(pct);
+  kinCapHintEl.textContent = `Tối đa ${calcKinCountFromResource(player.leaves)}/5 bé tý hon`;
+  if (tabHintTimer > 0) {
+    tabHintTimer -= dt;
+    if (tabHintTimer <= 0 && !controlledCreatureId) tabHintEl.classList.remove('on');
+  }
   resBarEl.style.background =
     player.leaves < 0.35
       ? 'linear-gradient(90deg, #e89f43, #f5d15b)'
@@ -731,7 +943,9 @@ function tick(now) {
     nightMix,
     nearTree,
     resource: player.leaves,
+    lentLeaves: lentFloat,
     trails,
+    sunDir,
     time: simTime,
     camPos: camera.position,
   });
@@ -747,14 +961,82 @@ function tick(now) {
 
   trails.update(dt, nightMix);
 
+  const kinJumpNow = leafkinJumpQueued;
+  leafkinJumpQueued = false;
+  const wasKinActive = leafkin.isActive();
+  leafkin.update(dt, {
+    konohaPos: konoha.group.position,
+    konohaDanceAmt: konoha.getDanceAmt ? konoha.getDanceAmt() : 0,
+    konohaIsDancing: konoha.isDancing ? konoha.isDancing() : false,
+    getMoundHeightAt: konoha.getMoundHeightAt,
+    getIdleArtWorldInfo: konoha.getIdleArtWorldInfo,
+    pokeIdleArt: konoha.pokeIdleArt,
+    collapseIdleArt: konoha.collapseIdleArt,
+    kickArtRingSpin: konoha.kickArtRingSpin,
+    setLeafColliders: konoha.setLeafColliders,
+    sampleAbsorbedLeafColors: konoha.sampleAbsorbedLeafColors,
+    konohaColorRevision: konoha.getColorRevision ? konoha.getColorRevision() : 1,
+    updateMoundWade: konoha.updateMoundWade,
+    triggerMoundScatter: konoha.triggerMoundScatter,
+    nightMix,
+    leafLight: konoha.config.leafLight,
+    leafMid: konoha.config.leafMid,
+    leafShadow: konoha.config.leafShadow,
+    controlledCreatureId,
+    playerInput: controlledCreatureId
+      ? {
+          moveX: wx,
+          moveZ: wz,
+          running: isRunning,
+          hasInput: hasMoveInput,
+          jumpPressed: kinJumpNow,
+          jumpHeld: keys.has('Space'),
+        }
+      : null,
+    trails,
+    sunDir,
+    simTime,
+  });
+  if (wasKinActive && !leafkin.isActive()) updateControlUI();
+
   const camEase = Math.min(1, dt * 9);
   cam.yaw += (cam.goalYaw - cam.yaw) * camEase;
   cam.pitch += (cam.goalPitch - cam.pitch) * camEase;
   cam.dist += (cam.goalDist - cam.dist) * camEase;
   cam.targetY += (cam.goalTargetY - cam.targetY) * camEase;
-  smoothCamHoverY += (hoverH * 0.42 + player.jumpY * 0.25 - smoothCamHoverY) * Math.min(1, dt * 6);
 
-  lookTarget.set(player.pos.x, cam.targetY + smoothCamHoverY, player.pos.z);
+  let targetX = player.pos.x;
+  let targetZ = player.pos.z;
+  let targetHover = hoverH * 0.42 + player.jumpY * 0.25;
+  if (controlledCreatureId && leafkin.isActive()) {
+    const kp = leafkin.getControlledTargetPos(controlledCreatureId, new THREE.Vector3());
+    if (kp) {
+      targetX = kp.x;
+      targetZ = kp.z;
+      targetHover = kp.y * 0.55 - 0.06;
+    }
+  }
+  const camFollowXZ = 1 - Math.exp(-dt * 8.5);
+  const camFollowY = 1 - Math.exp(-dt * 6.5);
+  smoothCamLookXZ.x += (targetX - smoothCamLookXZ.x) * camFollowXZ;
+  smoothCamLookXZ.y += (targetZ - smoothCamLookXZ.y) * camFollowXZ;
+  smoothCamHoverY += (targetHover - smoothCamHoverY) * camFollowY;
+
+  // Texel-snapped dynamic shadow camera tracking around the active focus target
+  _shadowCenter.set(smoothCamLookXZ.x, 0, smoothCamLookXZ.y);
+  const shadowTexel = (2 * SHADOW_EXTENT) / SHADOW_MAP_SIZE;
+  const sA = Math.round(_shadowCenter.dot(_shadowLr) / shadowTexel) * shadowTexel;
+  const sB = Math.round(_shadowCenter.dot(_shadowLu) / shadowTexel) * shadowTexel;
+  keyLight.target.position
+    .set(0, 0, 0)
+    .addScaledVector(_shadowLr, sA)
+    .addScaledVector(_shadowLu, sB)
+    .addScaledVector(sunDir, _shadowCenter.dot(sunDir));
+  keyLight.position.copy(keyLight.target.position).addScaledVector(sunDir, 20);
+  keyLight.target.updateMatrixWorld();
+  keyLight.updateMatrixWorld();
+
+  lookTarget.set(smoothCamLookXZ.x, cam.targetY + smoothCamHoverY, smoothCamLookXZ.y);
   const hDist = Math.cos(cam.pitch) * cam.dist;
   camera.position.set(
     lookTarget.x + Math.sin(cam.yaw) * hDist,
@@ -785,6 +1067,15 @@ window.__personaTest = {
   triggerDance() { konoha.triggerDance(); },
   triggerSprout() { konoha.setForcePile(true); konoha.triggerSprout(); },
   triggerIdleArt(shape = 'smiley', opts = null) { konoha.setForcePile(true); konoha.triggerIdleArt(shape, opts); },
+  setPileStyle(style = 'random', snap = false) { konoha.setForcePile(true); konoha.setPileStyle(style, snap); },
+  spawnLeafkin(mode = 'auto', immediate = true) { konoha.setForcePile(true); leafkin.spawn(konoha.group.position, player.leaves, mode, immediate, konoha.sampleAbsorbedLeafColors); updateControlUI(false); },
+  forceReleaseSpawn() { leafkin.forceReleaseAllPending(); updateControlUI(false); },
+  selectCreature(id) { controlledCreatureId = id || null; updateControlUI(!!id); },
+  dismissLeafkin() { leafkin.dissolveAll(); controlledCreatureId = null; updateControlUI(false); },
+  setLeafkinBehavior(mode = 'auto') { leafkin.setKinBehavior(mode); },
+  getMoundHeightAt: (d) => konoha.getMoundHeightAt ? konoha.getMoundHeightAt(d) : 0,
+  getIdleArtWorldInfo: () => konoha.getIdleArtWorldInfo ? konoha.getIdleArtWorldInfo() : null,
+  cycleControlTarget,
   setLeafPile(v, snap = false) { konoha.setForcePile(v, snap); },
   setSimMove(vx = 0, vz = 0, running = false) {
     if (vx === 0 && vz === 0) simMove = null;
@@ -824,7 +1115,17 @@ window.__personaTest = {
       wakeYProfile: konoha.getWakeYProfile ? konoha.getWakeYProfile() : [0, 0, 0],
       leaves: player.leaves,
       activeLeaves: konoha.getActiveLeafCount ? konoha.getActiveLeafCount() : 0,
+      totalOwnedLeaves: konoha.getTotalLeafCount ? konoha.getTotalLeafCount() : 0,
+      lentLeaves: leafkin.getBorrowedLeafCount ? leafkin.getBorrowedLeafCount() : 0,
       idleTime: player.idleTime,
+      controlledCreatureId,
+      selectionRing: leafkin.getSelectionRingState ? leafkin.getSelectionRingState() : { visible: false, alpha: 0, movedSinceSelect: false },
+      physStats: konoha.getPhysStats ? konoha.getPhysStats() : { disturbedCount: 0, coreRatio: 0, peak: 0 },
+      wadePeak: konoha.getWadePeak ? konoha.getWadePeak() : 0,
+      leafkinActive: leafkin.isActive(),
+      leafkinCount: leafkin.getKinCount(),
+      creatureCount: leafkin.getActiveCreatures().length,
+      creatures: leafkin.getStateSummary(),
     };
   },
   getLeafColor(idx) {

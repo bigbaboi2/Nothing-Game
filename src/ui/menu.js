@@ -26,8 +26,8 @@ const CSS = `
   background: rgba(22, 26, 21, 0.84);
   border: 1px solid rgba(226, 214, 186, 0.24);
   box-shadow: 0 18px 46px rgba(8, 10, 7, 0.48);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -39,6 +39,8 @@ const CSS = `
   opacity: 0;
   transform: translateY(10px);
   pointer-events: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 .lp-load-head {
   display: flex;
@@ -107,6 +109,7 @@ const CSS = `
   justify-content: center;
   padding: 28px 38px 30px 210px;
   box-sizing: border-box;
+  contain: layout style paint;
   opacity: 0;
   transform: translateX(26px);
   transition: opacity 0.42s ease, transform 0.42s cubic-bezier(0.22, 1, 0.36, 1);
@@ -124,8 +127,8 @@ const CSS = `
     rgba(23, 27, 22, 0.88) 44%,
     rgba(20, 24, 19, 0.94) 100%
   );
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
   -webkit-clip-path: polygon(30% 0%, 100% 0%, 100% 100%, 0% 100%);
   clip-path: polygon(30% 0%, 100% 0%, 100% 100%, 0% 100%);
 }
@@ -183,7 +186,7 @@ const CSS = `
   border: 1px solid rgba(226, 214, 186, 0.22);
   background: rgba(36, 40, 33, 0.68);
   color: #f2ead8;
-  font-family: Georgia, 'Palatino Linotype', 'Book Antiqua', serif;
+  font-family: 'Cambria', 'Palatino Linotype', 'Noto Serif', 'Times New Roman', serif;
   font-size: 15.5px;
   font-weight: 600;
   letter-spacing: 0.025em;
@@ -257,7 +260,7 @@ const CSS = `
   border-bottom: 1px solid rgba(226, 214, 186, 0.18);
 }
 .lp-sub-title {
-  font-family: Georgia, 'Palatino Linotype', 'Book Antiqua', serif;
+  font-family: 'Cambria', 'Palatino Linotype', 'Noto Serif', 'Times New Roman', serif;
   font-size: 16.5px;
   font-weight: 700;
   color: #efe5cf;
@@ -314,7 +317,7 @@ const CSS = `
   gap: 8px;
 }
 .lp-save-name {
-  font-family: Georgia, 'Palatino Linotype', 'Book Antiqua', serif;
+  font-family: 'Cambria', 'Palatino Linotype', 'Noto Serif', 'Times New Roman', serif;
   font-size: 14px;
   font-weight: 700;
   color: #f2ead8;
@@ -526,7 +529,7 @@ const CSS = `
 }
 .lp-pause-head h2 {
   margin: 0;
-  font-family: Georgia, 'Palatino Linotype', 'Book Antiqua', serif;
+  font-family: 'Cambria', 'Palatino Linotype', 'Noto Serif', 'Times New Roman', serif;
   font-size: 22px;
   font-weight: 700;
   letter-spacing: 0.04em;
@@ -574,8 +577,8 @@ const CSS = `
   font-weight: 600;
   letter-spacing: 0.02em;
   cursor: pointer;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
   box-shadow: 0 10px 26px rgba(8, 10, 7, 0.38);
   transition: opacity 0.28s ease, transform 0.22s ease, background 0.18s ease, border-color 0.18s ease;
 }
@@ -627,6 +630,8 @@ export function createMenuUI({
 
   const root = document.createElement('div');
   root.id = 'lp-ui-root';
+  root.setAttribute('translate', 'no');
+  root.className = 'notranslate';
 
   // ---- Bottom-left loader ----
   const loaderEl = document.createElement('div');
@@ -727,6 +732,7 @@ export function createMenuUI({
       if (loaderEl.parentNode) loaderEl.style.display = 'none';
     }, 520);
     renderMain();
+    if (mainOpen && !document.hidden) logo.start();
   }
 
   function buildSubHeader(title, onBack) {
@@ -923,6 +929,9 @@ export function createMenuUI({
     ));
     sGen.appendChild(makeToggleRow(i18n.t('settings.freecam'), !!prefs.freecam, (v) => {
       settingsStore.setFreecam(v);
+    }));
+    sGen.appendChild(makeToggleRow(i18n.t('settings.smartHints'), settingsStore.smartHints, (v) => {
+      settingsStore.setSmartHints(v);
     }));
     container.appendChild(sGen);
   }
@@ -1225,7 +1234,6 @@ export function createMenuUI({
 
   renderMain();
   syncAudioState();
-  logo.start();
 
   return {
     get mainOpen() { return mainOpen; },
